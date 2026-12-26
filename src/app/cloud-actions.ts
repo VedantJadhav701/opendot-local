@@ -1,9 +1,15 @@
 "use server";
 
+import { headers } from "next/headers";
 import { getSetting, setSetting } from "@/server/db";
+import { REMOTE_HEADER } from "@/server/phone/gateway";
 
 export type CloudBoostConfig = { baseUrl: string; modelId: string; hasKey: boolean };
 type TestResult = { ok: true; reply: string; ms: number } | { ok: false; error: string };
+
+async function laptopOnly() {
+  if ((await headers()).get(REMOTE_HEADER)) throw new Error("Change Cloud Boost on your laptop.");
+}
 
 /** The saved settings. The key itself never goes to the browser. */
 export async function getCloudBoostConfig(): Promise<CloudBoostConfig> {
@@ -25,6 +31,7 @@ async function refresh() {
 
 /** Saves the address and model; the key only when a new one is typed. */
 export async function saveCloudBoost(input: { baseUrl: string; modelId: string; key?: string }): Promise<CloudBoostConfig> {
+  await laptopOnly();
   const baseUrl = input.baseUrl.trim().replace(/\/+$/, "");
   const modelId = input.modelId.trim();
   let url: URL;
@@ -46,6 +53,7 @@ export async function saveCloudBoost(input: { baseUrl: string; modelId: string; 
 }
 
 export async function removeCloudBoostKey(): Promise<CloudBoostConfig> {
+  await laptopOnly();
   const { saveCloudBoostKey } = await import("@/server/vault");
   saveCloudBoostKey("");
   await refresh();
@@ -54,6 +62,7 @@ export async function removeCloudBoostKey(): Promise<CloudBoostConfig> {
 
 /** Sends one short message ("Reply with OK") to the saved model, to check the address, key and model. */
 export async function testCloudBoost(): Promise<TestResult> {
+  await laptopOnly();
   const { getCloudBoostKey } = await import("@/server/vault");
   const { withNetReason } = await import("@/server/net/netlog");
   const key = getCloudBoostKey();

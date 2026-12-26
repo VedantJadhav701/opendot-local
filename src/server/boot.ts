@@ -5,6 +5,8 @@ import { canThink, models } from "./agent/client";
 import { computerInfo } from "./snapshot";
 import { startScheduler } from "./scheduler";
 import { startTriggers } from "./triggers";
+import { startPhoneGateway } from "./phone/gateway";
+import { startPhonePush } from "./phone/push";
 
 export function boot() {
   // Nothing is running after a restart; don't leave dots stuck in "working".
@@ -13,6 +15,12 @@ export function boot() {
   }
   startScheduler();
   startTriggers();
+  try {
+    startPhoneGateway();
+  } catch (err) {
+    console.warn("[dots] phone gateway:", err);
+  }
+  startPhonePush();
   // Learn which models are installed locally & cloud, then broadcast to UI (fills the model pickers).
   const { resolveModels } = require("./llm");
   void resolveModels().then(() => emit({ type: "computer", data: computerInfo() })).catch(() => {});

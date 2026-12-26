@@ -10,6 +10,8 @@ import ModelSetup from "./ModelSetup";
 import PrivacyView from "./PrivacyView";
 import McpSection from "./McpSection";
 import ConnectionsSection from "./ConnectionsSection";
+import PhoneSection from "./PhoneSection";
+import PhonePushSection from "./PhonePushSection";
 
 const noop = () => () => {};
 const notificationPermission = () => ("Notification" in window ? Notification.permission : "unsupported");
@@ -150,6 +152,18 @@ export default function SettingsView() {
               <McpSection />
             </div>
 
+          </div>
+        </Section>
+
+        <Section
+          id="phone"
+          eyebrow="Phone"
+          title="Use OpenDot from your phone"
+          description="Chat with your dots and approve their actions from your phone. The work still runs on this computer, using its GPU. Only phones you pair can connect, and only over your Wi-Fi, encrypted."
+        >
+          <div className="space-y-4">
+            <PhoneSection />
+            <PhonePushSection />
           </div>
         </Section>
 
