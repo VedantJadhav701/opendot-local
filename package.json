@@ -22,6 +22,7 @@
     "bench": "npx tsx -r ./scripts/shim-server-only.cjs bench/run.ts",
     "check": "next typegen && tsc --noEmit && pnpm test && pnpm build",
     "desktop:dev": "OPEN_DOT_DEV_URL=http://localhost:3100 electron electron",
+    "android:build": "node scripts/android-build.mjs",
     "desktop:prepare": "next build && node scripts/desktop-prepare.mjs",
     "desktop": "electron electron",
     "desktop:build": "pnpm desktop:prepare && electron-builder",

@@ -74,3 +74,6 @@ session.md
 /bench/results
 /bench/results/
 
+
+# The Android app, built by pnpm android:build
+/public/opendot.apk
