@@ -1,7 +1,7 @@
 name: Release
-on:
-  push:
-    tags: ["v*"]
+# Run by hand on a tag. Releases are published with `pnpm desktop:release`, which uploads the installer that was
+# tested; running this on every tag would replace it with a different build, without the Android app.
+on: workflow_dispatch
 permissions:
   contents: write
 jobs:
