@@ -3,6 +3,7 @@ import path from "node:path";
 import { execSync } from "node:child_process";
 import * as repo from "../src/server/repo";
 import { sendMessage } from "../src/server/agent/runtime";
+import { listRuns } from "../src/server/agent/run-log";
 import { startBenchmarkServer } from "./server";
 import { score, wilson, harnessError, intervalsOverlap, type Expect } from "./score";
 
@@ -168,10 +169,12 @@ async function runOnce(cond: string, q: Question, r: number, model: string, maxR
         continue;
       }
       const scored = score(answer, q.expect);
+      // The model is not called through fetch, so the counts come from the run log.
+      const used = listRuns(100, dot.id);
       return {
         condition: cond, qid: q.id, category: q.category, bucket: q.bucket, run: r,
         pass: !err && scored.pass, why: err ? [`harness: ${err}`] : scored.why, invalid: err, attempts: attempt,
-        steps: dotMsgs.length, wallMs: t.ms, promptTokens: meter.prompt, completionTokens: meter.completion,
+        steps: dotMsgs.length, wallMs: t.ms, promptTokens: used.reduce((n, x) => n + x.promptTokens, 0), completionTokens: used.reduce((n, x) => n + x.completionTokens, 0),
         toolCalls: msgs.filter((m) => m.role === "activity").length, peakVramMB: t.peak,
         webAttempts: [...meter.blocked], answer,
       };
@@ -253,11 +256,13 @@ export async function runBenchmark() {
   let model = "qwen3:4b-instruct-2507-q4_K_M";
   let maxRetries = 2;
   let diag = false;
+  let conditions: string[] = [...CONDITIONS];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--runs" && args[i + 1]) { runsCount = parseInt(args[++i], 10) || 3; }
     else if (args[i] === "--only" && args[i + 1]) { onlyQids = args[++i].split(",").map((s) => parseInt(s.trim(), 10)).filter(Boolean); }
     else if (args[i] === "--model" && args[i + 1]) { model = args[++i]; }
     else if (args[i] === "--retries" && args[i + 1]) { maxRetries = parseInt(args[++i], 10) || 0; }
+    else if (args[i] === "--conditions" && args[i + 1]) { const want = args[++i].split(","); conditions = CONDITIONS.filter((c) => want.includes(c)); }
     else if (args[i] === "--diag") { diag = true; }
   }
 
@@ -279,17 +284,24 @@ export async function runBenchmark() {
     }
 
     const all: RunResult[] = [];
-    console.log(`Running ${questions.length} questions x ${CONDITIONS.length} conditions x ${runsCount} run(s). Conditions are interleaved so drift hits all three equally.`);
+    console.log(`Running ${questions.length} questions x ${conditions.length} conditions x ${runsCount} run(s). Conditions are interleaved so drift hits all of them equally.`);
     for (const q of questions) {
       for (let r = 1; r <= runsCount; r++) {
-        const k = (q.id + r) % CONDITIONS.length;
-        const order = [...CONDITIONS.slice(k), ...CONDITIONS.slice(0, k)];
+        const k = (q.id + r) % conditions.length;
+        const order = [...conditions.slice(k), ...conditions.slice(0, k)];
         for (const cond of order) {
           const res = await runOnce(cond, q, r, model, maxRetries);
           all.push(res);
           console.log(`[${cond}] Q${q.id} run ${r}: ${res.pass ? "PASS" : "FAIL"} (${(res.wallMs / 1000).toFixed(1)}s, ${res.promptTokens} prompt tok${res.webAttempts.length ? `, blocked web: ${res.webAttempts.join(",")}` : ""})${res.pass ? "" : " -> " + res.why.join("; ")}`);
         }
       }
+    }
+
+    const passed = all.filter((r) => r.pass).length;
+    console.log(`\n${passed} of ${all.length} passed`);
+    if (onlyQids || conditions.length < CONDITIONS.length) {
+      console.log("Part of the benchmark only, so the saved results were left as they are.");
+      return;
     }
 
     fs.mkdirSync(RES_DIR, { recursive: true });
