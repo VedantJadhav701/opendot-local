@@ -47,6 +47,14 @@ CREATE TABLE IF NOT EXISTS task_queue (
   selected_model TEXT, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_task_queue_status ON task_queue(status, priority DESC, created_at ASC);
+-- Same as in context/db.ts. Created here too, because the folder index reads it before anything else may have.
+CREATE TABLE IF NOT EXISTS chunk_store (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL, dot_id TEXT NOT NULL, source TEXT, page INTEGER, position INTEGER,
+  text TEXT NOT NULL, content_hash TEXT NOT NULL, embedding BLOB, status TEXT DEFAULT 'pending', label TEXT,
+  subquestion INTEGER, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunk_task ON chunk_store(task_id, status);
+CREATE INDEX IF NOT EXISTS idx_chunk_hash ON chunk_store(content_hash);
 `;
 
 const g = globalThis as unknown as { __dotsDb?: DatabaseSync };

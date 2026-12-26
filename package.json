@@ -17,7 +17,7 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 3100",
     "lint": "eslint",
-    "test": "npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/security-hardening-task-a.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/answer-style.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/llm/think-filter.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/prompt.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/context-budget.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/read-page-chunking.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/llm/llm-queue.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/url-validator.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/agent/client-and-ollama.test.ts && npx tsx src/proxy.test.ts && npx tsx bench/score.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/net/netlog.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/models/tuning.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/context/folder-index.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/mcp/manager.test.ts && npx tsx -r ./scripts/shim-server-only.cjs src/server/packs.test.ts",
+    "test": "node scripts/test.mjs",
     "bench:fixtures": "npx tsx bench/fixtures/build.ts",
     "bench": "npx tsx -r ./scripts/shim-server-only.cjs bench/run.ts",
     "check": "next typegen && tsc --noEmit && pnpm test && pnpm build",

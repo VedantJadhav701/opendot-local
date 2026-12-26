@@ -8,11 +8,61 @@ import { DATA_DIR } from "../db";
 const SERVICE = "open-dot-local-vault";
 const g = globalThis as unknown as { __openDotVaultKey?: Buffer };
 
+// Windows keeps the key in the registry, encrypted for this Windows user (DPAPI).
+// Written for Windows PowerShell 5.1, which every Windows has: it needs System.Security loaded
+// and has no [Convert]::ToHexString. 'Stop' makes any failure exit non-zero instead of carrying on.
+// The value is named MasterKey: builds up to 0.3.0 wrote VaultKey (and blanked it on every start).
+const REG = process.env.OPEN_DOT_VAULT_REGISTRY || "HKCU:\\Software\\OpenDot";
+const PS_START = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; ";
+const PS_READ = `$v = (Get-ItemProperty -Path '${REG}' -Name 'MasterKey').MasterKey; $k = [System.Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($v), $null, 'CurrentUser'); [BitConverter]::ToString($k).Replace('-', '')`;
+const PS_EXISTS = `$v = (Get-ItemProperty -Path '${REG}' -Name 'MasterKey' -ErrorAction SilentlyContinue).MasterKey; if ($v) { 'yes' } else { 'no' }`;
+const psWrite = (hex: string) =>
+  `$p = [System.Security.Cryptography.ProtectedData]::Protect([byte[]] -split ('${hex}' -replace '..', '0x$& '), $null, 'CurrentUser'); ` +
+  `if (-not (Test-Path '${REG}')) { New-Item -Path '${REG}' | Out-Null }; Set-ItemProperty -Path '${REG}' -Name 'MasterKey' -Value ([Convert]::ToBase64String($p))`;
+
+function ps(script: string): string {
+  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", PS_START + script], { stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 })
+    .toString()
+    .trim();
+}
+
+function windowsKey(): string | null {
+  const read = () => {
+    const hex = ps(PS_READ).toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error("bad key");
+    return hex;
+  };
+  try {
+    return read();
+  } catch {
+    /* none saved yet, or unreadable */
+  }
+  // Never replace a saved key: everything sealed with it would be lost. Only make one when there is none.
+  try {
+    if (ps(PS_EXISTS) === "yes") {
+      try {
+        return read(); // one retry, e.g. after a slow start
+      } catch {
+        console.error("[vault] The saved key could not be read. Saved logins cannot be opened until it can.");
+        return null;
+      }
+    }
+    const fresh = crypto.randomBytes(32).toString("hex");
+    ps(psWrite(fresh));
+    // Use it only if it really was saved, so the next start finds the same key.
+    return read() === fresh ? fresh : null;
+  } catch {
+    return null;
+  }
+}
+
 export function masterKey(): Buffer {
   if (g.__openDotVaultKey) return g.__openDotVaultKey;
   let hex: string | null = null;
+  // Tests use a key file in their temporary data folder and never touch the real key.
+  const useFile = process.env.OPEN_DOT_VAULT === "file";
 
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && !useFile) {
     try {
       hex = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", "master", "-w"], {
         stdio: ["ignore", "pipe", "ignore"],
@@ -29,37 +79,8 @@ export function masterKey(): Buffer {
         hex = null;
       }
     }
-  } else if (process.platform === "win32") {
-    try {
-      const psScript = `
-        $key = [System.Security.Cryptography.ProtectedData]::Unprotect(
-          [System.Convert]::FromBase64String((Get-ItemProperty -Path "HKCU:\\Software\\OpenDot" -Name "VaultKey" -ErrorAction SilentlyContinue).VaultKey),
-          $null,
-          [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-        )
-        [System.Convert]::ToHexString($key)
-      `;
-      hex = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript], {
-        stdio: ["ignore", "pipe", "ignore"],
-      })
-        .toString()
-        .trim();
-    } catch {
-      try {
-        const genHex = crypto.randomBytes(32).toString("hex");
-        const psSaveScript = `
-          $bytes = [System.Text.Encoding]::UTF8.GetBytes("${genHex}")
-          $protected = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-          $b64 = [System.Convert]::ToBase64String($protected)
-          New-Item -Path "HKCU:\\Software\\OpenDot" -Force | Out-Null
-          Set-ItemProperty -Path "HKCU:\\Software\\OpenDot" -Name "VaultKey" -Value $b64
-        `;
-        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psSaveScript], { stdio: "ignore" });
-        hex = genHex;
-      } catch {
-        hex = null;
-      }
-    }
+  } else if (process.platform === "win32" && !useFile) {
+    hex = windowsKey();
   }
 
   if (!hex) {
