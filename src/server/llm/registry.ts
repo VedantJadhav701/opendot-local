@@ -44,6 +44,8 @@ function cloudModelIds(): string[] {
   return [cloudModel];
 }
 
+export const isCloudModel = (modelId: string): boolean => cloudModelIds().includes(modelId);
+
 /** Original (not fine-tuned, not custom) model from the official Ollama library. */
 export function isOriginalStandardModel(modelId: string): boolean {
   return isOfficialModel(modelId);

@@ -5,6 +5,7 @@ import { chromium, type BrowserContext, type CDPSession, type Page } from "playw
 import { DATA_DIR } from "../db";
 import { emit } from "../bus";
 import { clickScript, typeScript } from "./dom-actions";
+import { loginRefusal } from "./login-guard";
 import { validateUrlSafety } from "../agent/url-safety";
 import { removeInjections } from "../context/chunker";
 import * as repo from "../repo";
@@ -504,8 +505,10 @@ export async function typeText(dotId: string, field: string, value: string, subm
  * Fill a login form on the current page with a stored credential. The secret is typed
  * straight into the page; the model only learns whether it worked.
  */
-export async function fillLogin(dotId: string, username: string, password: string): Promise<string> {
+export async function fillLogin(dotId: string, username: string, password: string, site: string): Promise<string> {
   const p = await page(dotId);
+  const refusal = loginRefusal(p.url(), site);
+  if (refusal) return refusal;
   const userSel = 'input[type="email"], input[autocomplete="username"], input[name*="user" i], input[name*="email" i], input[id*="user" i], input[id*="email" i], input[type="text"]';
   const passSel = 'input[type="password"]';
   const user = p.locator(userSel).filter({ visible: true }).first();
@@ -516,6 +519,9 @@ export async function fillLogin(dotId: string, username: string, password: strin
     filled++;
   }
   if (await pass.count()) {
+    // The page may have moved on while the username was typed.
+    const moved = loginRefusal(p.url(), site);
+    if (moved) return moved;
     await pass.fill(password);
     filled++;
   }

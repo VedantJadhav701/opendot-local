@@ -12,6 +12,8 @@ export type OpenAICompatConfig = {
   timeoutMs?: number;
 };
 
+const newCallId = () => `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+
 export class OpenAICompatProvider implements LLMProvider {
   name = "openai-compat";
   private config: OpenAICompatConfig;
@@ -100,7 +102,7 @@ export class OpenAICompatProvider implements LLMProvider {
       model,
       messages: this.formatMessages(req.messages),
       temperature: req.temperature ?? this.config.temperature,
-      max_tokens: this.config.max_tokens,
+      max_tokens: req.num_predict ?? this.config.max_tokens,
       stream: false,
     };
 
@@ -188,11 +190,11 @@ export class OpenAICompatProvider implements LLMProvider {
     }
 
     if (!content.trim()) {
-      content = "[Cloud provider returned an empty response]";
+      content = choice?.message?.tool_calls?.length ? "" : "[Cloud provider returned an empty response]";
     }
 
     const toolCalls: FunctionToolCall[] = (choice?.message?.tool_calls || []).map((tc: any) => ({
-      id: tc.id || `call_${Date.now()}`,
+      id: tc.id || newCallId(),
       type: "function",
       function: {
         name: tc.function?.name || "",
@@ -234,7 +236,7 @@ export class OpenAICompatProvider implements LLMProvider {
       model,
       messages: this.formatMessages(req.messages),
       temperature: req.temperature ?? this.config.temperature,
-      max_tokens: this.config.max_tokens,
+      max_tokens: req.num_predict ?? this.config.max_tokens,
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -307,6 +309,8 @@ export class OpenAICompatProvider implements LLMProvider {
     let accumulatedText = "";
     let accumulatedReasoning = "";
     let inThinkTag = false;
+    // A tool call arrives in pieces: the name first, then its arguments a few characters at a time.
+    const callParts = new Map<number, { id: string; name: string; args: string }>();
     let buffer = "";
     let promptTokens = 0;
     let completionTokens = 0;
@@ -352,6 +356,16 @@ export class OpenAICompatProvider implements LLMProvider {
             const delta = parsed.choices?.[0]?.delta;
             if (!delta) continue;
 
+            for (const [i, part] of (Array.isArray(delta.tool_calls) ? delta.tool_calls : []).entries()) {
+              const index = typeof part.index === "number" ? part.index : i;
+              const call = callParts.get(index) ?? { id: "", name: "", args: "" };
+              if (part.id) call.id = part.id;
+              if (part.function?.name && call.name !== part.function.name) call.name += part.function.name;
+              const args = part.function?.arguments;
+              if (args) call.args += typeof args === "string" ? args : JSON.stringify(args);
+              callParts.set(index, call);
+            }
+
             const reasoningDelta = delta.reasoning_content || delta.reasoning || "";
             if (reasoningDelta) {
               accumulatedReasoning += reasoningDelta;
@@ -390,13 +404,18 @@ export class OpenAICompatProvider implements LLMProvider {
       clearTimeout(timeoutTimer);
     }
 
+    const toolCalls: FunctionToolCall[] = [...callParts.entries()]
+      .sort(([a], [b]) => a - b)
+      .filter(([, c]) => c.name)
+      .map(([, c]) => ({ id: c.id || newCallId(), type: "function", function: { name: c.name, arguments: c.args || "{}" } }));
+
     // Fallback: If content was empty but reasoning content was streamed, use reasoning as visible content
-    if (!accumulatedText.trim() && accumulatedReasoning.trim()) {
+    if (!toolCalls.length && !accumulatedText.trim() && accumulatedReasoning.trim()) {
       accumulatedText = this.stripThinking(accumulatedReasoning);
       onChunk({ delta: { content: accumulatedText } });
     }
 
-    if (!accumulatedText.trim()) {
+    if (!toolCalls.length && !accumulatedText.trim()) {
       accumulatedText = "[Cloud provider returned an empty response]";
       onChunk({ delta: { content: accumulatedText } });
     }
@@ -407,6 +426,7 @@ export class OpenAICompatProvider implements LLMProvider {
     return {
       role: "assistant",
       content: accumulatedText,
+      ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
       metrics: {
         ttftMs: ttftMs || totalTimeMs,
         totalTimeMs,

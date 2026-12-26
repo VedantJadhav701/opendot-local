@@ -4,6 +4,7 @@ import { emit } from "./bus";
 import { canThink, models } from "./agent/client";
 import { computerInfo } from "./snapshot";
 import { startScheduler } from "./scheduler";
+import { recoverInterruptedRuns } from "./agent/runtime";
 import { startTriggers } from "./triggers";
 import { startPhoneGateway } from "./phone/gateway";
 import { startPhonePush } from "./phone/push";
@@ -13,6 +14,8 @@ export function boot() {
   for (const dot of repo.listDots()) {
     if (dot.status === "working") repo.updateDot(dot.id, { status: repo.pendingCards(dot.id).length ? "waiting" : "idle" });
   }
+  // Tell the user which work was cut off when the app closed.
+  recoverInterruptedRuns();
   startScheduler();
   startTriggers();
   try {

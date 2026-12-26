@@ -334,6 +334,8 @@ export class OllamaProvider implements LLMProvider {
         keep_alive: "30m",
       };
 
+      if (req.format) body.format = req.format;
+
       if (req.tools && req.tools.length > 0) {
         body.tools = req.tools.map((t) => ({
           type: "function",
@@ -525,7 +527,7 @@ export class OllamaProvider implements LLMProvider {
           signal.addEventListener("abort", () => {
             request.destroy();
             reject(signal.reason || new Error("Aborted"));
-          });
+          }, { once: true });
         }
 
         request.write(bodyStr);
@@ -571,11 +573,11 @@ function safeJsonParse(val: string): Record<string, unknown> {
   }
 }
 
-function extractToolCallsFromText(text: string): { cleanText: string; toolCalls: FunctionToolCall[] } {
+export function extractToolCallsFromText(text: string): { cleanText: string; toolCalls: FunctionToolCall[] } {
   const toolCalls: FunctionToolCall[] = [];
   let cleanText = text;
 
-  const regex = /<tool_call>\s*({[\s\S]*?})(?:\s*<\/tool_call>|$)/gi;
+  const regex = /<tool_call>\s*({[\s\S]*?})\s*(?:<\/tool_call>|$)/gi;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(text)) !== null) {
@@ -587,7 +589,8 @@ function extractToolCallsFromText(text: string): { cleanText: string; toolCalls:
           type: "function",
           function: {
             name: parsed.name,
-            arguments: typeof parsed.arguments === "string" ? safeJsonParse(parsed.arguments) : (parsed.arguments || {}),
+            // Always text, like every other tool call. An object here was thrown away later and the tool ran with no arguments.
+            arguments: typeof parsed.arguments === "string" ? parsed.arguments : JSON.stringify(parsed.arguments ?? parsed.parameters ?? {}),
           },
         });
       }

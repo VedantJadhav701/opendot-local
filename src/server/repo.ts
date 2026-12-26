@@ -4,6 +4,8 @@ export { getSetting, setSetting };
 import { emit } from "./bus";
 import { Cron } from "croner";
 import { normalizeLook } from "@/lib/look";
+import { encodeTaint, taintOf } from "./agent/taint";
+import { deleteRunsOf } from "./agent/run-log";
 import type {
   AppTrigger, Attachment, CardData, Channel, Conversation, Dot, DotStatus, Look, Memory, Message, MessageRole, PasswordEntry, Routine, Rule, RuleDecision, Skill,
 } from "@/lib/types";
@@ -103,7 +105,8 @@ export function setActivity(dotId: string, label: string | null) {
 
 export function deleteDot(dotId: string) {
   const d = db();
-  for (const t of ["messages", "memories", "skills", "routines", "triggers", "rules", "conversations"]) d.prepare(`DELETE FROM ${t} WHERE dot_id = ?`).run(dotId);
+  for (const t of ["messages", "memories", "skills", "routines", "triggers", "rules", "conversations", "pending_runs"]) d.prepare(`DELETE FROM ${t} WHERE dot_id = ?`).run(dotId);
+  deleteRunsOf({ dotId });
   d.prepare("DELETE FROM dots WHERE id = ?").run(dotId);
   emit({ type: "dot_deleted", id: dotId });
 }
@@ -163,6 +166,8 @@ function touchConversation(convId: string) {
 
 export function deleteConversation(convId: string) {
   db().prepare("DELETE FROM messages WHERE conversation_id = ?").run(convId);
+  db().prepare("DELETE FROM pending_runs WHERE conversation_id = ?").run(convId);
+  deleteRunsOf({ conversationId: convId });
   db().prepare("DELETE FROM conversations WHERE id = ?").run(convId);
   emit({ type: "conversation_deleted", id: convId });
 }
@@ -215,6 +220,20 @@ export function setThread(dotId: string, thread: string | null, pending: string 
   db().prepare("UPDATE conversations SET thread = ?, pending = ? WHERE id = ?").run(thread, pending, currentConversation(dotId));
 }
 
+/** The run that is waiting on a card. Each card has its own, so a newer message can't overwrite an open approval. */
+export function savePendingRun(cardId: string, dotId: string, data: string) {
+  db().prepare("INSERT OR REPLACE INTO pending_runs (card_id, dot_id, conversation_id, data, created_at) VALUES (?, ?, ?, ?, ?)").run(cardId, dotId, currentConversation(dotId), data, now());
+}
+
+export function getPendingRun(cardId: string): string | null {
+  const r = db().prepare("SELECT data FROM pending_runs WHERE card_id = ?").get(cardId) as Row | undefined;
+  return (r?.data as string) ?? null;
+}
+
+export function deletePendingRun(cardId: string) {
+  db().prepare("DELETE FROM pending_runs WHERE card_id = ?").run(cardId);
+}
+
 /** Model-facing history of the conversation the dot is working in (for stateless providers). */
 export function getHistory(dotId: string): unknown[] {
   const r = db().prepare("SELECT history FROM conversations WHERE id = ?").get(currentConversation(dotId)) as Row | undefined;
@@ -249,6 +268,7 @@ const toMessage = (r: Row): Message => ({
   title: (r.title as string) ?? null,
   card: r.card ? (JSON.parse(r.card as string) as CardData) : null,
   from: (r.source as string) ?? null,
+  taint: (r.taint as string) ?? null,
   attachments: r.attachments ? (JSON.parse(r.attachments as string) as Attachment[]) : null,
   channelId: (r.channel_id as string) ?? null,
   conversationId: (r.conversation_id as string) ?? null,
@@ -289,13 +309,16 @@ export function addMessage(input: {
   dotId: string; role: MessageRole; text: string; title?: string | null; card?: CardData | null; from?: string | null; attachments?: Attachment[] | null;
   channelId?: string | null;
   conversationId?: string | null;
+  /** Defaults to the state of the dot's current run for what the dot itself writes. */
+  taint?: string | null;
 }): Message {
   const msgId = id("msg");
   const channelId = input.channelId !== undefined ? input.channelId : ["dot", "activity", "card"].includes(input.role) ? channelRoute(input.dotId) : null;
   const conversationId = input.conversationId ?? (channelId && input.channelId !== undefined ? null : currentConversation(input.dotId));
-  db().prepare("INSERT INTO messages (id, dot_id, role, text, title, card, source, attachments, channel_id, conversation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  db().prepare("INSERT INTO messages (id, dot_id, role, text, title, card, source, attachments, channel_id, conversation_id, taint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(msgId, input.dotId, input.role, input.text, input.title ?? null, input.card ? JSON.stringify(input.card) : null, input.from ?? null,
-      input.attachments?.length ? JSON.stringify(input.attachments) : null, channelId, conversationId, now());
+      input.attachments?.length ? JSON.stringify(input.attachments) : null, channelId, conversationId,
+      input.taint !== undefined ? input.taint : input.role === "dot" ? encodeTaint(taintOf(input.dotId)) : null, now());
   if (conversationId && (input.role === "user" || input.role === "dot")) touchConversation(conversationId);
   const msg = getMessage(msgId)!;
   emit({ type: "message", data: msg });
@@ -371,6 +394,8 @@ export function rulesFor(dotId: string): Rule[] {
 }
 
 export function addRule(input: { dotId: string | null; action: string; decision: RuleDecision }): Rule {
+  const same = db().prepare("SELECT * FROM rules WHERE dot_id IS ? AND action = ? AND decision = ?").get(input.dotId, input.action, input.decision);
+  if (same) return toRule(same);
   const ruleId = id("rule");
   db().prepare("INSERT INTO rules (id, dot_id, action, decision, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(ruleId, input.dotId, input.action, input.decision, now());

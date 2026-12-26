@@ -1,5 +1,6 @@
 import "server-only";
 import type { ToolDef } from "../agent/tools";
+import { policyFor } from "../agent/tool-policy";
 import { loadConnections, type Connections } from "./config";
 import { readEmail, searchEmail, sendEmail } from "./email";
 import { eventsBetween, fetchCalendar, period } from "./calendar";
@@ -131,8 +132,5 @@ export function connectorToolNames(request: string): string[] {
   return pick.map((t) => t.name);
 }
 
-/** Tools that bring the user's private data, and other people's text, into the conversation. */
-export const PRIVATE_READS = new Set(["email_search", "email_read", "calendar_events", "github_repos", "github_search", "github_issue", "github_file"]);
-/** Tools that could carry that data somewhere else. */
-const OUTBOUND = new Set(["web_search", "search_web", "open_url", "open_page", "summarize_site", "download_file", "product_search", "product_details", "price_compare", "review_search", "click", "type_text"]);
-export const canSendDataOut = (name: string) => OUTBOUND.has(name) || name.startsWith("mcp__");
+/** Tools that could carry private data somewhere else. */
+export const canSendDataOut = (name: string) => policyFor(name).sendsOut;

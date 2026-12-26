@@ -76,7 +76,7 @@ export const openUrl = (dotId: string, url: string) => browser.openUrl(dotId, ur
 export const readPage = (dotId: string, userQuery = "") => browser.readPage(dotId, userQuery);
 export const currentPageInfo = (dotId: string) => browser.currentPageInfo(dotId);
 export const pageLinks = (dotId: string) => browser.pageLinks(dotId);
-export const fillLogin = (dotId: string, u: string, p: string) => browser.fillLogin(dotId, u, p);
+export const fillLogin = (dotId: string, u: string, p: string, site: string) => browser.fillLogin(dotId, u, p, site);
 export const clickText = (dotId: string, text: string) => browser.clickText(dotId, text);
 export const typeText = (dotId: string, field: string, value: string, submit: boolean) => browser.typeText(dotId, field, value, submit);
 export const doAction = (dotId: string, a: ComputerAction) => browser.doAction(dotId, a);

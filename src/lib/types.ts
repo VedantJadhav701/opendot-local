@@ -74,6 +74,7 @@ export type Message = {
   title?: string | null;
   card?: CardData | null;
   from?: string | null; // "routine:<name>" | "dot:<name>" | null
+  taint?: string | null; // "u" = written after reading outside text, "p" = after reading private accounts
   attachments?: Attachment[] | null;
   channelId?: string | null; // set for messages in a group channel (dotId is the author, or the lead for user posts)
   conversationId?: string | null;

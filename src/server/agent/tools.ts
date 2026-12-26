@@ -513,7 +513,7 @@ export const TOOLS: ToolDef[] = [
       category: str("Product category or full search query including brand, e.g. 'oneplus headphones' or 'headphones'"),
       brand: str("Optional brand filter, e.g. 'oneplus' or 'boat'"),
       maxPrice: str("Maximum budget in INR, e.g. 2000"),
-    }),
+    }, ["category"]),
     execute: async (a) => {
       const rawCategory = s(a.category).trim() || "headphones";
       const brand = s(a.brand).trim();
@@ -754,6 +754,7 @@ export const TOOLS: ToolDef[] = [
     description: "Create or overwrite a text file in your workspace (reports, notes, code). Use share_file to hand a finished file to the user.",
     parameters: obj({ path: str("Path relative to your workspace"), content: str("Full file contents") }),
     describe: (a) => `write to file ${s(a.path)} in workspace`,
+    detail: (a) => s(a.content).slice(0, 1500),
     defaultDecision: () => "allow",
     execute: async (a, ctx) => `Wrote ${s(a.content).length} chars to ${await computer.writeFile(ctx.dot.id, s(a.path), s(a.content))}`,
   },
@@ -819,46 +820,11 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
-    name: "list_folders",
-    label: "Listing knowledge folders",
-    description: "List knowledge folders attached to this dot, along with their path and indexed file counts.",
-    parameters: obj({}),
-    execute: async (_a, ctx) => {
-      const { listFolders } = await import("../context/folder-index");
-      const folders = listFolders(ctx.dot.id);
-      if (!folders.length) return "No knowledge folders attached to this dot.";
-      return folders
-        .map((f) => `- Folder [${f.id}]: "${f.path}" (${f.files} files, ${f.chunks} chunks, status: ${f.status})`)
-        .join("\n");
-    },
-  },
-  {
-    name: "search_folder",
-    label: "Searching knowledge folders",
-    description: "Search attached knowledge folders for facts or notes. Cite every fact with the [[path#page]] token exactly as shown in the retrieved evidence.",
-    parameters: obj({ query: str("Search query to look up across attached folders") }),
-    execute: async (a, ctx) => {
-      const { listFolders, searchFolder } = await import("../context/folder-index");
-      const folders = listFolders(ctx.dot.id);
-      if (!folders.length) return "No knowledge folders attached to this dot.";
-      const results: string[] = [];
-      for (const f of folders) {
-        const res = searchFolder(f.id, s(a.query), 2500);
-        for (const c of res.selectedChunks) {
-          const cite = c.page ? `[[${c.source}#p${c.page}]]` : `[[${c.source}]]`;
-          results.push(`${cite} ${c.text}`);
-        }
-      }
-      if (!results.length) return `No matches found for "${s(a.query)}" in attached folders.`;
-      return results.join("\n\n");
-    },
-  },
-  {
     name: "share_file",
     label: "Sharing a file",
     description:
       "Send a file from your computer to the user in chat (reports, spreadsheets, images, exports, code). They get a notification and can preview or download it. Write the file first, then share it.",
-    parameters: obj({ path: str("Path of the file in your workspace"), note: str("A short message to go with it") }),
+    parameters: obj({ path: str("Path of the file in your workspace"), note: str("A short message to go with it") }, ["path"]),
     execute: async (a, ctx) => {
       const att = await files.shareFromComputer(ctx.dot.id, s(a.path));
       const text = s(a.note) || `Here's ${att.name}.`;
@@ -938,7 +904,7 @@ export const TOOLS: ToolDef[] = [
     name: "type_text",
     label: "Using its computer",
     description: "Type into a field on the page open in your browser, found by its label, placeholder or name. Set submit to press Enter afterwards. Never use it for passwords (use sign_in).",
-    parameters: obj({ field: str("Label, placeholder or name of the field"), text: str("What to type"), submit: { type: "boolean", description: "Press Enter after typing" } }, ["field", "text", "submit"]),
+    parameters: obj({ field: str("Label, placeholder or name of the field"), text: str("What to type"), submit: { type: "boolean", description: "Press Enter after typing" } }, ["field", "text"]),
     describe: (a) => `type "${s(a.text).slice(0, 60)}" into "${s(a.field)}" in its browser`,
     defaultDecision: () => "allow",
     execute: (a, ctx) => computer.typeText(ctx.dot.id, s(a.field), s(a.text), Boolean(a.submit)),
@@ -954,7 +920,7 @@ export const TOOLS: ToolDef[] = [
     execute: async (a, ctx) => {
       const cred = credentialFor(s(a.site));
       if (!cred) return `No saved password for ${s(a.site)}. Ask the user to add one under Passwords (never ask them to paste it in chat), or to take over your computer and log in themselves.`;
-      return computer.fillLogin(ctx.dot.id, cred.username, cred.password);
+      return computer.fillLogin(ctx.dot.id, cred.username, cred.password, cred.site);
     },
   },
   {
@@ -975,6 +941,8 @@ export const TOOLS: ToolDef[] = [
     label: "Remembering",
     description: "Save a durable fact or preference about the user or their work to your memory, so you know it in future conversations.",
     parameters: obj({ fact: str("The fact, written as a short standalone sentence") }),
+    describe: (a) => `remember: "${s(a.fact).slice(0, 300)}"`,
+    defaultDecision: () => "allow",
     execute: async (a, ctx) => (repo.addMemory(ctx.dot.id, s(a.fact)), "Saved to memory."),
   },
   {
@@ -982,6 +950,8 @@ export const TOOLS: ToolDef[] = [
     label: "Updating memory",
     description: "Delete a memory that is wrong or outdated.",
     parameters: obj({ memory_id: str("The id shown in your memory list") }),
+    describe: (a) => `forget the memory "${(repo.listMemories().find((m) => m.id === s(a.memory_id))?.text ?? s(a.memory_id)).slice(0, 200)}"`,
+    defaultDecision: () => "allow",
     execute: async (a) => (repo.deleteMemory(s(a.memory_id)), "Forgotten."),
   },
   {
@@ -989,6 +959,9 @@ export const TOOLS: ToolDef[] = [
     label: "Learning a skill",
     description: "Save a reusable skill: step-by-step markdown instructions for a task you'll repeat. Updates the skill if the name exists.",
     parameters: obj({ name: str("Short skill name"), description: str("One line: when to use it"), instructions: str("Markdown instructions") }),
+    describe: (a) => `save a skill named "${s(a.name)}"`,
+    detail: (a) => `${s(a.description)}\n\n${s(a.instructions).slice(0, 1500)}`,
+    defaultDecision: () => "allow",
     execute: async (a, ctx) => (repo.upsertSkill(ctx.dot.id, s(a.name), s(a.description), s(a.instructions)), `Skill "${s(a.name)}" saved.`),
   },
   {
@@ -1011,6 +984,7 @@ export const TOOLS: ToolDef[] = [
       schedule: str("5-field cron expression in the user's local timezone, e.g. '0 8 * * 1-5' for weekdays at 8am"),
     }),
     describe: (a) => `set up a recurring routine "${s(a.name)}" (${s(a.schedule)})`,
+    detail: (a) => s(a.instruction).slice(0, 1500),
     defaultDecision: () => "allow",
     execute: async (a, ctx) => {
       if (!repo.validSchedule(s(a.schedule))) return `Invalid cron expression: ${s(a.schedule)}`;
@@ -1032,7 +1006,7 @@ export const TOOLS: ToolDef[] = [
     label: "Messaging you",
     description:
       "Proactively message the user with a notification — for progress on long work, or to deliver results of background/routine work. Give finished deliverables a short title like 'Your research is ready'.",
-    parameters: obj({ title: nullableStr("Short notification title, or null"), text: str("The message (markdown)") }),
+    parameters: obj({ title: nullableStr("Short notification title, or null"), text: str("The message (markdown)") }, ["text"]),
     execute: async (a, ctx) => {
       const title = (a.title as string | null) || null;
       repo.addMessage({ dotId: ctx.dot.id, role: "dot", text: s(a.text), title });
@@ -1060,7 +1034,7 @@ export const TOOLS: ToolDef[] = [
     name: "ask_user",
     label: "Waiting for you",
     description: "Ask the user a question and wait for the answer. Offer 2-4 likely answers as options when possible.",
-    parameters: obj({ question: str("The question"), options: { type: "array", items: { type: "string" }, description: "Suggested answers (may be empty)" } }),
+    parameters: obj({ question: str("The question"), options: { type: "array", items: { type: "string" }, description: "Suggested answers (may be empty)" } }, ["question"]),
     pause: "question",
   },
   {
@@ -1272,6 +1246,8 @@ export function toolsForRequest(dot: Dot, request: string): ToolDef[] {
   if (isMemory) add("memory");
   if (isAutomation) add("automation");
   if (isCommunication) add("communication");
+  // "Ask Scout about it" names another dot without saying "message".
+  if (repo.listDots().some((d) => d.id !== dot.id && d.name.trim().length > 1 && new RegExp(`(?<![\\p{L}\\p{N}])${d.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text))) names.add("message_dot");
   for (const name of connectorToolNames(text)) names.add(name);
 
   const available = toolsForDot(dot);

@@ -62,6 +62,8 @@ export type ChatRequest = {
   num_batch?: number;
   keep_alive?: string;
   stream?: boolean;
+  /** JSON schema the answer must follow. Local models are held to it while they write. */
+  format?: Record<string, unknown>;
 };
 
 export type ChatChunk = {

@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   thread TEXT, pending TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS conversations_dot ON conversations(dot_id, updated_at);
+-- A run waiting for the user, one row per approval or question card.
+CREATE TABLE IF NOT EXISTS pending_runs (card_id TEXT PRIMARY KEY, dot_id TEXT NOT NULL, conversation_id TEXT, data TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS passwords (id TEXT PRIMARY KEY, site TEXT NOT NULL, username TEXT NOT NULL, secret TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS task_queue (
@@ -88,6 +90,8 @@ function migrate(conn: DatabaseSync) {
   // Model-facing history for providers that don't keep conversation state (OpenRouter).
   if (convCols.length && !convCols.includes("history")) conn.exec("ALTER TABLE conversations ADD COLUMN history TEXT");
   const msgCols = conn.prepare("PRAGMA table_info(messages)").all().map((c) => (c as { name: string }).name);
+  // Whether the text was written after reading someone else's text ("u") or the user's private accounts ("p").
+  if (!msgCols.includes("taint")) conn.exec("ALTER TABLE messages ADD COLUMN taint TEXT");
   if (!msgCols.includes("attachments")) conn.exec("ALTER TABLE messages ADD COLUMN attachments TEXT");
   if (!msgCols.includes("channel_id")) conn.exec("ALTER TABLE messages ADD COLUMN channel_id TEXT");
   if (!msgCols.includes("conversation_id")) {
