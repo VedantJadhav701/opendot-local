@@ -27,9 +27,14 @@ const ensure = () => {
   }
 };
 
-const ctx = new AsyncLocalStorage<{ reason: string; dotId?: string }>();
+// One store for the whole process: Next bundles this file more than once (startup, pages, actions),
+// and the fetch wrapper installed at startup must see the labels set by code in the other bundles.
+type NetCtx = AsyncLocalStorage<{ reason?: string; dotId?: string; hidePath?: boolean }>;
+const ctx: NetCtx = ((globalThis as typeof globalThis & { __odlNetCtx?: NetCtx }).__odlNetCtx ??= new AsyncLocalStorage());
 /** Wrap a tool call so every request made inside it is labelled with why it happened. */
 export const withNetReason = <T>(reason: string, dotId: string | undefined, fn: () => Promise<T>): Promise<T> => ctx.run({ reason, dotId }, fn);
+/** For addresses whose path is itself a secret, such as a private calendar link. */
+export const withHiddenPath = <T>(fn: () => Promise<T>): Promise<T> => ctx.run({ ...ctx.getStore(), hidePath: true }, fn);
 
 const LOCAL_HOST = /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i;
 export const isLocalHost = (host: string) => LOCAL_HOST.test(host);
@@ -49,7 +54,7 @@ export function logRequest(url: string, method = "GET", status?: number, extra?:
     const c = ctx.getStore();
     db()
       .prepare("INSERT INTO net_log (ts, scope, host, path, method, reason, dot_id, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(Date.now(), isLocalHost(u.hostname) ? "local" : "internet", u.hostname, u.pathname.slice(0, 200), method, extra?.reason ?? c?.reason ?? null, c?.dotId ?? null, status ?? null, extra?.note ?? null);
+      .run(Date.now(), isLocalHost(u.hostname) ? "local" : "internet", u.hostname, c?.hidePath ? "/(private)" : u.pathname.slice(0, 200), method, extra?.reason ?? c?.reason ?? null, c?.dotId ?? null, status ?? null, extra?.note ?? null);
   } catch {
     /* logging must never break a request */
   }

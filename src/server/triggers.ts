@@ -1,191 +1,124 @@
 import "server-only";
-import crypto from "node:crypto";
-import { Composio } from "@composio/core";
-import { getSetting, setSetting } from "./db";
-import { seal, unseal } from "./vault";
 import * as repo from "./repo";
 import { runTrigger } from "./agent/runtime";
-import type { TriggerApp, TriggerType } from "@/lib/types";
+import { loadConnections } from "./connectors/config";
+import { newEmails } from "./connectors/email";
+import { newIssues, repoPath } from "./connectors/github";
+import { eventInstances, fetchCalendar } from "./connectors/calendar";
+import { removeInjections } from "./context/chunker";
+import { offlineMode, withNetReason } from "./net/netlog";
+import type { AppTrigger, TriggerSource } from "@/lib/types";
 
-// Triggers: a dot runs an instruction when something happens in one of the user's apps (a new email, a Slack
-// message, a GitHub issue). Off until the user adds a Composio API key (platform.composio.dev) — Composio For You,
-// which the dots use for app tools, has no trigger events. Apps used by triggers are connected in that project.
-// Events come in over Composio's live subscription, so the app needs no public URL.
+// Triggers: a dot runs an instruction when something happens (new email, new GitHub issue, a meeting coming up).
+// This computer checks the accounts the user connected; nothing is registered with any outside service.
 
-const KEY_SETTING = "composio_api_key";
-const USER_SETTING = "composio_trigger_user";
+const EVERY_MS = 60_000;
 
-// Apps offered for triggers (plus anything already connected in the Composio project).
-const TRIGGER_APPS: Record<string, string> = {
-  gmail: "Gmail",
-  googlecalendar: "Google Calendar",
-  slack: "Slack",
-  github: "GitHub",
-  notion: "Notion",
-  outlook: "Outlook",
-  linear: "Linear",
-  jira: "Jira",
-  hubspot: "HubSpot",
-  discord: "Discord",
-  asana: "Asana",
-  googledrive: "Google Drive",
-};
+type Check = { cursor: string; events: unknown[] };
 
-
-const g = globalThis as unknown as { __dotsTriggerClient?: { key: string; client: Composio }; __dotsTriggerSub?: string | null };
-
-function envKey(): string | null {
-  return process.env.COMPOSIO_API_KEY || null;
+function account<K extends "email" | "calendar" | "github">(kind: K) {
+  const value = loadConnections()[kind];
+  if (!value) throw new Error(`Connect ${kind} in Settings first.`);
+  return value as NonNullable<ReturnType<typeof loadConnections>[K]>;
 }
 
-function apiKey(): string | null {
-  if (envKey()) return envKey();
-  const sealed = getSetting(KEY_SETTING);
-  if (!sealed) return null;
-  try {
-    return unseal(sealed);
-  } catch {
-    return null;
+const text = (v: unknown) => String(v ?? "").trim();
+const clean = (v: string) => removeInjections(v);
+
+/** Validate the settings of a new trigger and name it. */
+export function describeTrigger(source: TriggerSource, input: Record<string, unknown>): { slug: string; name: string; config: Record<string, unknown> } {
+  if (source === "email") {
+    const config = { from: text(input.from), subject: text(input.subject) };
+    const filter = [config.from && `from ${config.from}`, config.subject && `about "${config.subject}"`].filter(Boolean).join(" ");
+    return { slug: "email_new", name: `New email${filter ? ` ${filter}` : ""}`, config };
   }
-}
-
-export const triggersKeySource = (): "env" | "settings" | null => (envKey() ? "env" : getSetting(KEY_SETTING) ? "settings" : null);
-
-function client(): Composio {
-  const key = apiKey();
-  if (!key) throw new Error("Add a Composio API key in Settings to use triggers.");
-  if (g.__dotsTriggerClient?.key !== key) g.__dotsTriggerClient = { key, client: new Composio({ apiKey: key }) };
-  return g.__dotsTriggerClient.client;
-}
-
-/** This install's user in the Composio project (stable, so its connections and triggers stay together). */
-function userId(): string {
-  let id = getSetting(USER_SETTING);
-  if (!id) {
-    id = `open-dot-${crypto.randomUUID()}`;
-    setSetting(USER_SETTING, id);
+  if (source === "github") {
+    const repoName = text(input.repo);
+    repoPath(repoName);
+    return { slug: "github_new", name: `New issue or pull request in ${repoName}`, config: { repo: repoName } };
   }
-  return id;
-}
-
-/** Check the key with Composio, then save it encrypted and start listening. Empty removes it. */
-export async function saveComposioKey(key: string): Promise<string | null> {
-  if (envKey()) return "The Composio API key is set by COMPOSIO_API_KEY.";
-  if (!key) {
-    await stopEvents();
-    setSetting(KEY_SETTING, null);
-    return null;
+  if (source === "calendar") {
+    const minutes = Math.min(Math.max(Math.round(Number(input.minutes)) || 15, 1), 1440);
+    return { slug: "calendar_soon", name: `${minutes} minutes before a calendar event`, config: { minutes } };
   }
-  try {
-    await new Composio({ apiKey: key }).triggers.listTypes({ limit: 1 });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return /401|403|unauthori|invalid/i.test(msg) ? "Composio didn't accept that API key." : `Couldn't check the key with Composio: ${msg}`;
+  throw new Error(`Unknown trigger source "${source}".`);
+}
+
+/** What happened since `cursor`. A null cursor only records the starting point, so old items never fire. */
+async function check(source: string, config: Record<string, unknown>, cursor: string | null): Promise<Check> {
+  if (source === "email") {
+    const res = await newEmails(account("email"), cursor === null ? null : Number(cursor), text(config.from), text(config.subject));
+    return { cursor: String(res.lastUid), events: res.items.map((m) => ({ ...m, from: clean(m.from), subject: clean(m.subject) })) };
   }
-  setSetting(KEY_SETTING, seal(key));
-  await stopEvents();
-  await startEvents();
-  return null;
+  if (source === "github") {
+    const res = await newIssues(account("github").token, text(config.repo), cursor === null ? null : Number(cursor));
+    return { cursor: String(res.lastNumber), events: res.items.map((i) => ({ ...i, title: clean(i.title) })) };
+  }
+  if (source === "calendar") {
+    const now = new Date();
+    const until = new Date(now.getTime() + Number(config.minutes) * 60_000);
+    const soon = eventInstances(await fetchCalendar(account("calendar").url), now, until).filter((e) => e.at >= now.getTime() && e.at <= until.getTime());
+    const done = new Set<string>(cursor ? (JSON.parse(cursor) as string[]) : []);
+    const fresh = soon.filter((e) => !done.has(e.key));
+    // Keep only keys still inside the window, so the list can't grow forever.
+    return { cursor: JSON.stringify(soon.map((e) => e.key)), events: fresh.map((e) => clean(e.line)) };
+  }
+  throw new Error(`Unknown trigger source "${source}".`);
 }
 
-/** Which trigger apps are connected in the Composio project. */
-export async function triggerApps(): Promise<TriggerApp[]> {
-  const res = await client().connectedAccounts.list({ userIds: [userId()], statuses: ["ACTIVE"], limit: 100 });
-  const connected = new Set(res.items.map((a) => a.toolkit.slug));
-  const slugs = [...new Set([...Object.keys(TRIGGER_APPS), ...connected])];
-  const name = (slug: string) => TRIGGER_APPS[slug] ?? slug.charAt(0).toUpperCase() + slug.slice(1);
-  return slugs.map((slug) => ({ slug, name: name(slug), connected: connected.has(slug) })).sort((a, b) => Number(b.connected) - Number(a.connected));
+export async function addTrigger(dotId: string, source: TriggerSource, input: Record<string, unknown>, instruction: string): Promise<AppTrigger> {
+  const { slug, name, config } = describeTrigger(source, input);
+  // Checking once now proves the account works. Calendar events already in the window should still fire.
+  const start = await check(source, config, null);
+  return repo.addTrigger({ dotId, slug, toolkit: source, name, config, instruction, cursor: source === "calendar" ? "[]" : start.cursor });
 }
 
-/** Link to connect an app for triggers (opens in the user's browser). */
-export async function connectTriggerApp(toolkit: string): Promise<string> {
-  const c = client();
-  // The app's auth config in this project, or Composio's managed OAuth if the project has none yet.
-  const authConfigId =
-    (await c.authConfigs.list({ toolkit })).items[0]?.id ?? (await c.authConfigs.create(toolkit, { type: "use_composio_managed_auth", name: `${toolkit} (Open Dot)` })).id;
-  const req = await c.connectedAccounts.link(userId(), authConfigId);
-  if (!req.redirectUrl) throw new Error(`${toolkit} is already connected, or doesn't need a sign-in.`);
-  return req.redirectUrl;
-}
-
-type Schema = { properties?: Record<string, { type?: string; title?: string; description?: string; enum?: string[]; default?: unknown; items?: { type?: string } }>; required?: string[] };
-
-/** The events an app can trigger on, with the settings each one takes. */
-export async function triggerTypes(toolkit: string): Promise<TriggerType[]> {
-  const res = await client().triggers.listTypes({ toolkits: [toolkit], limit: 50 });
-  return res.items.map((t) => {
-    const schema = (t.config ?? {}) as Schema;
-    const required = new Set(schema.required ?? []);
-    const fields = Object.entries(schema.properties ?? {}).map(([name, p]) => ({
-      name,
-      type: p.type === "array" ? `array:${p.items?.type ?? "string"}` : (p.type ?? "string"),
-      title: p.title ?? name.replace(/_/g, " "),
-      description: p.description ?? "",
-      required: required.has(name),
-      ...(p.enum ? { enum: p.enum } : {}),
-      ...(p.default !== undefined ? { default: p.default } : {}),
-    }));
-    return { slug: t.slug, name: t.name, description: t.description, fields };
-  });
-}
-
-/** Create the trigger in Composio and remember which dot it wakes. */
-export async function addTrigger(dotId: string, toolkit: string, slug: string, config: Record<string, unknown>, instruction: string) {
-  const type = (await triggerTypes(toolkit)).find((t) => t.slug === slug);
-  const res = await client().triggers.create(userId(), slug, { triggerConfig: config });
-  const t = repo.addTrigger({ dotId, composioId: res.triggerId, slug, toolkit, name: type?.name ?? slug, config, instruction });
-  await startEvents();
-  return t;
-}
-
-export async function setTriggerEnabled(triggerId: string, enabled: boolean) {
+export async function setTriggerEnabled(triggerId: string, enabled: boolean): Promise<void> {
   const t = repo.getTrigger(triggerId);
   if (!t) return;
-  await (enabled ? client().triggers.enable(t.composioId) : client().triggers.disable(t.composioId));
+  // Resuming starts from now instead of replaying everything that arrived while paused.
+  if (enabled) repo.setTriggerCursor(triggerId, t.toolkit === "calendar" ? "[]" : (await check(t.toolkit, t.config, null)).cursor);
   repo.updateTrigger(triggerId, { enabled, lastError: null });
 }
 
-export async function removeTrigger(triggerId: string) {
-  const t = repo.getTrigger(triggerId);
-  if (!t) return;
-  await client()
-    .triggers.delete(t.composioId)
-    .catch(() => {}); // already gone on Composio's side is fine
+export function removeTrigger(triggerId: string): void {
   repo.deleteTrigger(triggerId);
 }
 
-/** A dot was deleted: remove its triggers from Composio too. */
-export async function removeTriggersFor(dotId: string) {
-  for (const t of repo.listTriggers(dotId)) await removeTrigger(t.id).catch(() => {});
+export function removeTriggersFor(dotId: string): void {
+  for (const t of repo.listTriggers(dotId)) repo.deleteTrigger(t.id);
 }
 
-// ---------- events ----------
+const g = globalThis as unknown as { __dotsTriggerTimer?: NodeJS.Timeout; __dotsTriggerBusy?: boolean };
 
-type Incoming = { id?: string; metadata?: { id?: string; uuid?: string; triggerSlug?: string }; triggerSlug?: string; userId?: string; payload?: Record<string, unknown>; originalPayload?: Record<string, unknown> };
-
-function onEvent(e: Incoming) {
-  const t = [e.metadata?.id, e.metadata?.uuid, e.id].filter(Boolean).map((id) => repo.triggerByComposioId(id!)).find(Boolean);
-  if (!t) return;
-  if (!t.enabled) return;
-  repo.updateTrigger(t.id, { lastFiredAt: Date.now(), lastError: null });
-  runTrigger(t, e.payload ?? e.originalPayload ?? {});
-}
-
-/** Listen for this install's trigger events (idempotent; call at boot and after the key changes). */
-export async function startEvents() {
-  const key = apiKey();
-  if (!key || g.__dotsTriggerSub === key) return;
-  g.__dotsTriggerSub = key;
+export async function pollTriggers(fire: typeof runTrigger = runTrigger): Promise<void> {
+  if (g.__dotsTriggerBusy || offlineMode()) return;
+  g.__dotsTriggerBusy = true;
   try {
-    await client().triggers.subscribe((e) => onEvent(e as Incoming), { userId: userId() }, (err) => console.warn("[dots] trigger subscription:", JSON.stringify(err).slice(0, 300)));
-  } catch (err) {
-    g.__dotsTriggerSub = null;
-    console.warn("[dots] couldn't listen for triggers:", err instanceof Error ? err.message : err);
+    for (const t of repo.listTriggers()) {
+      // A paused dot keeps its place, so it sees these events when it resumes.
+      if (!t.enabled || repo.getDot(t.dotId)?.status === "paused") continue;
+      try {
+        const res = await withNetReason("trigger", t.dotId, () => check(t.toolkit, t.config, repo.getTriggerCursor(t.id)));
+        // The trigger may have been deleted or paused while we were waiting.
+        if (!repo.getTrigger(t.id)?.enabled) continue;
+        repo.setTriggerCursor(t.id, res.cursor);
+        if (res.events.length) {
+          repo.updateTrigger(t.id, { lastFiredAt: Date.now(), lastError: null });
+          fire(t, { new: res.events });
+        } else if (t.lastError) repo.updateTrigger(t.id, { lastError: null });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message !== t.lastError) repo.updateTrigger(t.id, { lastError: message });
+      }
+    }
+  } finally {
+    g.__dotsTriggerBusy = false;
   }
 }
 
-async function stopEvents() {
-  if (!g.__dotsTriggerSub) return;
-  g.__dotsTriggerSub = null;
-  await g.__dotsTriggerClient?.client.triggers.unsubscribe().catch(() => {});
+export function startTriggers(): void {
+  if (g.__dotsTriggerTimer) return;
+  g.__dotsTriggerTimer = setInterval(() => void pollTriggers().catch((err) => console.warn("[dots] triggers:", err)), EVERY_MS);
+  g.__dotsTriggerTimer.unref();
 }

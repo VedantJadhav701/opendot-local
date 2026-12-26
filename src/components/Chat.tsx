@@ -5,8 +5,8 @@ import { Suspense, use, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AppWindow, ArrowRight, ArrowUp, AudioLines, Plus, Brain, Download, ExternalLink, FileText, Paperclip, Plug, Check, Clock, Globe, KeyRound, Laptop, MessageSquare, MonitorSmartphone, Search, ShieldAlert, Sparkles, Terminal, X } from "lucide-react";
-import { confirmConnectCard, resolveCard, resumeDot, sendMessage, startConversation, startVoiceConversation } from "@/app/actions";
+import { AppWindow, ArrowRight, ArrowUp, Plus, Brain, Download, FileText, Paperclip, Check, Clock, Globe, KeyRound, Laptop, MessageSquare, MonitorSmartphone, Search, ShieldAlert, Sparkles, Terminal, X } from "lucide-react";
+import { resolveCard, resumeDot, sendMessage, startConversation, startVoiceConversation } from "@/app/actions";
 import { mergeMessages, useStore } from "@/lib/store";
 import { startCall } from "@/lib/voiceCall";
 import Dot3DLazy from "./Dot3DLazy";
@@ -356,7 +356,7 @@ const ACTIVITY_ICON: [RegExp, typeof Globe][] = [
   [/^Setting up a routine|^Updating routines/, Clock],
   [/^Messaging/, MessageSquare],
   [/^Learning a skill|^Using a skill/, Sparkles],
-  [/^Finding app tools|^Using an app|^Connecting an app/, AppWindow],
+  [/^Using an app/, AppWindow],
   [/^Blocked/, X],
 ];
 
@@ -456,7 +456,7 @@ function CardRow({ m }: { m: Message }) {
         <Icon className={`size-3.5 shrink-0 ${tone}`} strokeWidth={2} />
         <span className="truncate text-body-sm text-foreground/60">{card.title}</span>
         <span className={`ml-auto shrink-0 font-mono text-[10px] tracking-wider uppercase ${tone}`}>
-          {card.status === "answered" ? `Answered · ${card.answer}` : card.kind === "connect" && card.status === "approved" ? "Connected" : card.status}
+          {card.status === "answered" ? `Answered · ${card.answer}` : card.status}
         </span>
       </div>
     );
@@ -466,13 +466,11 @@ function CardRow({ m }: { m: Message }) {
     <div className="surface max-w-[560px] overflow-hidden shadow-elevated">
       <div className="flex items-center gap-2 border-b border-black/[0.06] bg-popover px-4 py-2">
         <span className="size-1.5 rounded-full bg-warning" />
-        <span className="eyebrow">{card.kind === "question" ? "Question for you" : card.kind === "connect" ? "Connect an app" : "Needs your approval"}</span>
+        <span className="eyebrow">{card.kind === "question" ? "Question for you" : "Needs your approval"}</span>
       </div>
       <div className="p-4">
         <div className="text-[15px] leading-snug font-medium">{card.title}</div>
         {card.detail && <div className="mt-1.5 text-body-sm whitespace-pre-wrap text-foreground/60">{card.detail}</div>}
-
-        {card.kind === "connect" && <ConnectActions m={m} />}
 
         {card.kind === "approval" && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -516,31 +514,6 @@ function CardRow({ m }: { m: Message }) {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function ConnectActions({ m }: { m: Message }) {
-  const card = m.card!;
-  const [pending, start] = useTransition();
-  const [notYet, setNotYet] = useState(false);
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
-      <button className="btn-primary h-8 px-3 text-[13px]" disabled={!card.url} onClick={() => window.open(card.url, "_blank", "noopener")}>
-        <Plug className="size-3.5" strokeWidth={1.75} /> {card.title}
-        <ExternalLink className="size-3 opacity-60" strokeWidth={1.75} />
-      </button>
-      <button
-        className="btn-secondary h-8 px-3 text-[13px]"
-        disabled={pending}
-        onClick={() => start(async () => setNotYet(!(await confirmConnectCard(m.id))))}
-      >
-        I&apos;ve connected
-      </button>
-      <button className="btn-quiet" disabled={pending} onClick={() => start(() => resolveCard(m.id, "deny"))}>
-        Not now
-      </button>
-      {notYet && <span className="text-caption text-foreground/50">Not connected yet. Finish signing in, then try again.</span>}
     </div>
   );
 }

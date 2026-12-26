@@ -19,8 +19,7 @@ export type State = Snapshot & {
 
 const EMPTY: State = {
   dots: [], messages: [], routines: [], triggers: [], rules: [], memories: [], skills: [], passwords: [],
-  computer: { mode: "local", docker: false, image: "", model: "qwen3:4b-instruct-2507-q4_K_M", models: [], computerTool: "", hasKey: true, keySource: null, cloudKey: null, openRouter: null, triggersKey: null, sky: false, composio: false, setupDone: false },
-  apps: [],
+  computer: { mode: "local", docker: false, image: "", model: "qwen3:4b-instruct-2507-q4_K_M", models: [], computerTool: "", hasKey: true, keySource: null, cloudKey: null, openRouter: null, sky: false, setupDone: false },
   channels: [],
   conversations: [],
   loaded: false, connected: false, screens: {}, urls: {}, lastRead: {}, toasts: [],
@@ -130,8 +129,6 @@ function apply(ev: ServerEvent) {
       return notify(ev.dotId, ev.title, ev.body);
     case "computer":
       return set({ computer: ev.data });
-    case "composio":
-      return set({ apps: ev.data });
     case "channel":
       return set({ channels: upsert(state.channels, ev.data) });
     case "conversation":

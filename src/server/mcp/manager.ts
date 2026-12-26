@@ -41,7 +41,7 @@ const clip = (s: string) => (s.length > MAX_RESULT ? `${s.slice(0, MAX_RESULT)}.
 
 export async function connect(cfg: McpServerConfig): Promise<Live> {
   await disconnect(cfg.id);
-  const client = new Client({ name: "opendot-local", version: "0.2.0" }, { capabilities: {} });
+  const client = new Client({ name: "opendot-local", version: "0.3.0" }, { capabilities: {} });
   const transport =
     cfg.transport === "stdio"
       ? new StdioClientTransport({ command: cfg.command ?? "", args: cfg.args ?? [], env: { ...getDefaultEnvironment(), ...(cfg.env ?? {}) }, stderr: "pipe" })

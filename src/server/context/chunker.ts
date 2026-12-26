@@ -37,6 +37,25 @@ export function isInjection(text: string): boolean {
   return INJECTION_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const REMOVED = "[Removed: text on this page that tried to give the assistant instructions]";
+
+/**
+ * Cut planted instructions out of untrusted text and keep the rest. A best-effort filter: the approval cards
+ * remain the real protection.
+ */
+export function removeInjections(text: string): string {
+  if (!isInjection(text)) return text;
+  return text
+    .split(/\n{2,}/)
+    .map((block) => {
+      if (!isInjection(block)) return block;
+      // A long block is probably a whole page without blank lines: drop just the offending lines.
+      if (block.length <= 600) return REMOVED;
+      return block.split("\n").map((line) => (isInjection(line) ? REMOVED : line)).join("\n");
+    })
+    .join("\n\n");
+}
+
 export function computeHash(text: string): string {
   const normalized = text.trim().toLowerCase().replace(/\s+/g, " ");
   return crypto.createHash("sha256").update(normalized).digest("hex");

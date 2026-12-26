@@ -491,10 +491,10 @@ export function deleteRoutine(routineId: string) {
   emit({ type: "routine_deleted", id: routineId });
 }
 
-// ---------- triggers (Composio events that wake a dot) ----------
+// ---------- triggers (events that wake a dot) ----------
 
 const toTrigger = (r: Row): AppTrigger => ({
-  id: r.id as string, dotId: r.dot_id as string, composioId: r.composio_id as string, slug: r.slug as string,
+  id: r.id as string, dotId: r.dot_id as string, slug: r.slug as string,
   toolkit: r.toolkit as string, name: r.name as string, config: JSON.parse(r.config as string) as Record<string, unknown>,
   instruction: r.instruction as string, enabled: r.enabled === 1, createdAt: r.created_at as number,
   lastFiredAt: (r.last_fired_at as number) ?? null, lastError: (r.last_error as string) ?? null,
@@ -512,16 +512,20 @@ export function getTrigger(triggerId: string): AppTrigger | null {
   return r ? toTrigger(r) : null;
 }
 
-export function triggerByComposioId(composioId: string): AppTrigger | null {
-  const r = db().prepare("SELECT * FROM triggers WHERE composio_id = ?").get(composioId);
-  return r ? toTrigger(r) : null;
+export function getTriggerCursor(triggerId: string): string | null {
+  const r = db().prepare("SELECT cursor FROM triggers WHERE id = ?").get(triggerId) as { cursor: string } | undefined;
+  return r?.cursor || null;
 }
 
-export function addTrigger(input: { dotId: string; composioId: string; slug: string; toolkit: string; name: string; config: Record<string, unknown>; instruction: string }): AppTrigger {
+export function setTriggerCursor(triggerId: string, cursor: string) {
+  db().prepare("UPDATE triggers SET cursor = ? WHERE id = ?").run(cursor, triggerId);
+}
+
+export function addTrigger(input: { dotId: string; cursor: string; slug: string; toolkit: string; name: string; config: Record<string, unknown>; instruction: string }): AppTrigger {
   const triggerId = id("trg");
   db()
-    .prepare("INSERT INTO triggers (id, dot_id, composio_id, slug, toolkit, name, config, instruction, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(triggerId, input.dotId, input.composioId, input.slug, input.toolkit, input.name, JSON.stringify(input.config), input.instruction, now());
+    .prepare("INSERT INTO triggers (id, dot_id, cursor, slug, toolkit, name, config, instruction, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(triggerId, input.dotId, input.cursor, input.slug, input.toolkit, input.name, JSON.stringify(input.config), input.instruction, now());
   const t = getTrigger(triggerId)!;
   emit({ type: "trigger", data: t });
   return t;

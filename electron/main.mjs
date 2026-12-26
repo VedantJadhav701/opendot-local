@@ -8,7 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 
-// Fixed, because Composio's sign-in redirects back to this address.
+// Fixed, so bookmarks and saved permissions keep working.
 const PORT = Number(process.env.OPEN_DOT_PORT || 3100);
 // Development: point the window at `pnpm dev` instead of starting the bundled server.
 const DEV_URL = process.env.OPEN_DOT_DEV_URL;

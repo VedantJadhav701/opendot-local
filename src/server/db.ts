@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS routines (
   enabled INTEGER NOT NULL DEFAULT 1, last_run_at INTEGER, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS triggers (
-  id TEXT PRIMARY KEY, dot_id TEXT NOT NULL, composio_id TEXT NOT NULL, slug TEXT NOT NULL, toolkit TEXT NOT NULL,
+  id TEXT PRIMARY KEY, dot_id TEXT NOT NULL, cursor TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL, toolkit TEXT NOT NULL,
   name TEXT NOT NULL, config TEXT NOT NULL, instruction TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
   last_fired_at INTEGER, last_error TEXT, created_at INTEGER NOT NULL
 );
@@ -71,11 +71,19 @@ export function db(): DatabaseSync {
   return g.__dotsDb;
 }
 
-/** Additive migrations for databases created by earlier versions. */
+/** Migrations for databases created by earlier versions. */
 function migrate(conn: DatabaseSync) {
+  // Earlier versions reached apps and triggers through a third-party broker. Drop its credentials, and switch
+  // off what depended on it.
+  conn.exec("DELETE FROM settings WHERE key LIKE 'composio%'");
+  if (conn.prepare("PRAGMA table_info(triggers)").all().some((c) => (c as { name: string }).name === "composio_id")) {
+    conn.exec("ALTER TABLE triggers RENAME COLUMN composio_id TO cursor");
+    conn.prepare("UPDATE triggers SET enabled = 0, cursor = '', last_error = ?").run("Made with an older version. Delete it and create it again.");
+  }
   const cols = conn.prepare("PRAGMA table_info(dots)").all().map((c) => (c as { name: string }).name);
   if (!cols.includes("model")) conn.exec("ALTER TABLE dots ADD COLUMN model TEXT");
   if (!cols.includes("box_id")) conn.exec("ALTER TABLE dots ADD COLUMN box_id TEXT");
+  if (msgColsHaveCard(conn)) conn.exec("UPDATE messages SET card = json_set(card, '$.status', 'expired') WHERE role = 'card' AND json_extract(card, '$.kind') = 'connect' AND json_extract(card, '$.status') = 'pending'");
   const convCols = conn.prepare("PRAGMA table_info(conversations)").all().map((c) => (c as { name: string }).name);
   // Model-facing history for providers that don't keep conversation state (OpenRouter).
   if (convCols.length && !convCols.includes("history")) conn.exec("ALTER TABLE conversations ADD COLUMN history TEXT");
@@ -98,6 +106,8 @@ function migrate(conn: DatabaseSync) {
     }
   }
 }
+
+const msgColsHaveCard = (conn: DatabaseSync) => conn.prepare("PRAGMA table_info(messages)").all().some((c) => (c as { name: string }).name === "card");
 
 export function getSetting(key: string): string | null {
   const r = db().prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;

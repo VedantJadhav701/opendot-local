@@ -24,6 +24,8 @@ export type ChatMessage = {
   tool_call_id?: string;
   tool_calls?: FunctionToolCall[];
   metrics?: StepMetrics;
+  /** The user's current request: context trimming never drops it. Not sent to the model. */
+  pinned?: boolean;
 };
 
 export type ToolProperty = {

@@ -6,6 +6,7 @@ import { DATA_DIR } from "../db";
 import { emit } from "../bus";
 import { clickScript, typeScript } from "./dom-actions";
 import { validateUrlSafety } from "../agent/url-safety";
+import { removeInjections } from "../context/chunker";
 import * as repo from "../repo";
 
 // Each dot gets its own persistent Chrome profile, so logins survive restarts. It always runs headless:
@@ -285,7 +286,7 @@ export async function openUrl(dotId: string, url: string, userQuery = ""): Promi
   await screenshot(dotId);
 
   const text = await p.evaluate(() => document.body?.innerText ?? "");
-  const cleanText = text.replace(/\n{3,}/g, "\n\n").trim();
+  const cleanText = removeInjections(text.replace(/\n{3,}/g, "\n\n").trim());
   const title = await p.title();
 
   const { contextMode, clipChars } = await import("../context/mode");
@@ -318,7 +319,7 @@ export async function openUrl(dotId: string, url: string, userQuery = ""): Promi
       } catch {}
     }
     const filterRes = filterChunks(query, chunks, { maxEvidenceTokens: 2500 });
-    const selected = filterRes.selectedChunks.length > 0 ? filterRes.selectedChunks : chunks.slice(0, 5);
+    const selected = filterRes.selectedChunks.length > 0 ? filterRes.selectedChunks : chunks.filter((c) => c.status !== "flagged").slice(0, 5);
     const evidenceText = selected.map((c) => c.text).join("\n\n");
     dotVisited.set(target, { text: evidenceText, at: Date.now() });
     return `Opened ${p.url()} — "${title}". Page Content:\n${evidenceText}`;
@@ -332,7 +333,7 @@ export async function openUrl(dotId: string, url: string, userQuery = ""): Promi
 export async function readPage(dotId: string, userQuery = ""): Promise<string> {
   const p = await page(dotId);
   const text = await p.evaluate(() => document.body?.innerText ?? "");
-  const cleanText = text.replace(/\n{3,}/g, "\n\n").trim();
+  const cleanText = removeInjections(text.replace(/\n{3,}/g, "\n\n").trim());
   const title = await p.title();
 
   const { contextMode, clipChars } = await import("../context/mode");
@@ -364,7 +365,7 @@ export async function readPage(dotId: string, userQuery = ""): Promise<string> {
       } catch {}
     }
     const filterRes = filterChunks(query, chunks, { maxEvidenceTokens: 2500 });
-    const selected = filterRes.selectedChunks.length > 0 ? filterRes.selectedChunks : chunks.slice(0, 5);
+    const selected = filterRes.selectedChunks.length > 0 ? filterRes.selectedChunks : chunks.filter((c) => c.status !== "flagged").slice(0, 5);
     const evidenceText = selected.map((c, i) => `--- Chunk ${i + 1} ---\n${c.text}`).join("\n\n");
     return `URL: ${p.url()}\nTitle: ${title}\n[Evidence Budget ~${filterRes.totalTokens}/2500 tokens (${selected.length}/${chunks.length} chunks)]:\n\n${evidenceText}`;
   }

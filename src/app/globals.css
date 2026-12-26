@@ -2,7 +2,7 @@
 @plugin "@tailwindcss/typography";
 
 /*
- * Composio design system (FOR YOU surface), ported from ~/Desktop/landing/src/styles/globals.css.
+ * OpenDot-local design tokens.
  * Surfaces: background #f6f6f6 → card #fff → popover #fafafa. Brand is sky blue.
  * Geist Sans never goes bold (400/500 only); JetBrains Mono carries the chrome.
  */

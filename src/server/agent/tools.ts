@@ -6,7 +6,7 @@ import { RISKY_CLICK } from "../computer/dom-actions";
 import { runOnUserComputer } from "../computer/shell";
 import { credentialFor } from "../vault";
 import { emit } from "../bus";
-import * as composio from "../composio";
+import { connectorTools, connectorToolNames, findConnectorTool } from "../connectors/tools";
 import * as files from "../files";
 import type { Dot, RuleDecision } from "@/lib/types";
 import { fetchSafe, validateUrlSafety } from "./url-safety";
@@ -19,7 +19,7 @@ export type ToolDef = {
   name: string;
   description: string;
   parameters: Schema | Record<string, unknown>;
-  /** Strict JSON-schema mode (our own tools). Composio's MCP tools have open-ended args, so they run non-strict. */
+  /** Strict JSON-schema mode (our own tools). MCP tools have open-ended args, so they run non-strict. */
   strict?: boolean;
   /** Short present-tense label shown while running, e.g. "Running commands". */
   label: string;
@@ -31,8 +31,8 @@ export type ToolDef = {
   precheck?: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<string | null>;
   /** Extra detail for the approval card (e.g. the exact tool and arguments). */
   detail?: (args: Record<string, unknown>) => string;
-  /** "pause" tools stop the run and wait for the user (question / approval / connect-an-app card). */
-  pause?: "question" | "approval" | "connect";
+  /** "pause" tools stop the run and wait for the user (question or approval card). */
+  pause?: "question" | "approval";
   execute?: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<string>;
 };
 
@@ -638,32 +638,6 @@ export const TOOLS: ToolDef[] = [
         return `Download error: Security error: ${initialSafety.reason}`;
       }
 
-      // Special handling for Zenodo record URLs
-      if (fileUrl.includes("zenodo.org")) {
-        const recMatch = fileUrl.match(/records?\/(\d+)/i) || fileUrl.match(/api\/records\/(\d+)/i);
-        if (recMatch) {
-          const recId = recMatch[1];
-          try {
-            const apiRes = await fetchSafe(`https://zenodo.org/api/records/${recId}`, {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                "Accept": "application/json",
-              },
-            });
-            if (apiRes.ok) {
-              const meta = (await apiRes.json()) as any;
-              if (meta.files && meta.files.length > 0) {
-                fileUrl = meta.files[0].links?.content || meta.files[0].links?.self || `https://zenodo.org/records/${recId}/files/${meta.files[0].key}?download=1`;
-              }
-            } else {
-              fileUrl = `https://zenodo.org/records/${recId}/files/PatchMLPTS.pdf?download=1`;
-            }
-          } catch {
-            fileUrl = `https://zenodo.org/records/${recId}/files/PatchMLPTS.pdf?download=1`;
-          }
-        }
-      }
-
       try {
         let res = await fetchSafe(fileUrl, {
           headers: {
@@ -1132,54 +1106,6 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-// ---------- Composio For You: the user's apps (Gmail, Calendar, Slack, Notion, GitHub…) ----------
-
-TOOLS.push({
-  name: "app_connect",
-  label: "Connecting an app",
-  description:
-    "Ask the user to connect one of their apps to Composio (shows a Connect card with a sign-in link) and wait until they finish. Use the exact toolkit slug from COMPOSIO_SEARCH_TOOLS.",
-  parameters: obj({ toolkit: str("Toolkit slug, e.g. gmail, googlecalendar, slack, notion, github") }),
-  pause: "connect",
-});
-
-/** Composio's hosted MCP tools, wrapped so they pass our rules and approval cards. */
-function composioTools(): ToolDef[] {
-  return composio.mcpTools().map((t): ToolDef => {
-    const base = {
-      name: t.name,
-      description: t.description ?? t.name,
-      parameters: t.inputSchema as Record<string, unknown>,
-      strict: false,
-      execute: (a: Record<string, unknown>) => composio.callTool(t.name, a),
-    };
-    if (t.name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
-      return {
-        ...base,
-        label: "Using your apps",
-        describe: (a) => composio.describeExecute(a),
-        defaultDecision: (_ctx, a) => composio.executeDecision(a),
-        detail: (a) => composio.executeDetail(a),
-      };
-    }
-    if (t.name === "COMPOSIO_MANAGE_CONNECTIONS") {
-      return {
-        ...base,
-        label: "Checking app connections",
-        // New connections go through app_connect so the user gets a proper Connect card.
-        precheck: async (a) =>
-          ((a.toolkits as { action?: string }[] | undefined) ?? []).some((k) => (k.action ?? "add") === "add")
-            ? "To connect an app, call app_connect with the toolkit slug instead (it shows the user a Connect card)."
-            : null,
-        describe: (a) => `change app connections (${JSON.stringify(a.toolkits ?? []).slice(0, 120)})`,
-        defaultDecision: (_ctx, a) =>
-          ((a.toolkits as { action?: string }[] | undefined) ?? []).every((k) => k.action === "list") ? "allow" : "ask",
-      };
-    }
-    return { ...base, label: t.name === "COMPOSIO_SEARCH_TOOLS" ? "Finding app tools" : "Checking app tools" };
-  });
-}
-
 function mcpTools(): ToolDef[] {
   try {
     const { mcpToolDefs } = require("../mcp/manager");
@@ -1191,16 +1117,15 @@ function mcpTools(): ToolDef[] {
 
 export const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
-/** Look up a tool by name, including Composio's dynamic ones and MCP tools. */
+/** Look up a tool by name, including connected accounts and MCP tools. */
 export function findTool(name: string): ToolDef | undefined {
-  return TOOL_BY_NAME.get(name) ?? composioTools().find((t) => t.name === name) ?? mcpTools().find((t) => t.name === name);
+  return TOOL_BY_NAME.get(name) ?? findConnectorTool(name) ?? mcpTools().find((t) => t.name === name);
 }
 
 export function toolsForDot(dot: Dot): ToolDef[] {
-  const signedIn = composio.signedIn();
   return [
-    ...TOOLS.filter((t) => (t.name !== "run_on_my_computer" || dot.localAccess) && (t.name !== "app_connect" || signedIn)),
-    ...(signedIn ? composioTools() : []),
+    ...TOOLS.filter((t) => (t.name !== "run_on_my_computer" || dot.localAccess)),
+    ...connectorTools(),
     ...mcpTools(),
   ];
 }
@@ -1347,6 +1272,7 @@ export function toolsForRequest(dot: Dot, request: string): ToolDef[] {
   if (isMemory) add("memory");
   if (isAutomation) add("automation");
   if (isCommunication) add("communication");
+  for (const name of connectorToolNames(text)) names.add(name);
 
   const available = toolsForDot(dot);
   const baseTools = available.filter((tool) => names.has(tool.name));

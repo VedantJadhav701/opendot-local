@@ -1,17 +1,15 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
-import { useSearchParams } from "next/navigation";
-import { Bell, Cpu, KeyRound, Lock, LogOut, Plus, RefreshCw, Server, ShieldCheck, AlertTriangle } from "lucide-react";
-import { connectApp, deletePassword, getModelManagerState, installBrowserEngine, refreshApps, resetSetupDone, savePassword, setDefaultModel, signInComposio, signOutComposio, startDockerDesktop } from "@/app/actions";
+import { Bell, Cpu, KeyRound, Lock, RefreshCw } from "lucide-react";
+import { deletePassword, getModelManagerState, installBrowserEngine, resetSetupDone, savePassword, setDefaultModel, startDockerDesktop } from "@/app/actions";
 import { useStore } from "@/lib/store";
-import { openAfter } from "@/lib/popup";
 import { Empty, PageHeader, RemoveButton, RuleEditor, Section } from "./SettingsKit";
 import ModelPicker from "./ModelPicker";
 import ModelSetup from "./ModelSetup";
 import PrivacyView from "./PrivacyView";
 import McpSection from "./McpSection";
-import { TriggersKey } from "./Triggers";
+import ConnectionsSection from "./ConnectionsSection";
 
 const noop = () => () => {};
 const notificationPermission = () => ("Notification" in window ? Notification.permission : "unsupported");
@@ -133,10 +131,18 @@ export default function SettingsView() {
           id="connectors"
           eyebrow="Connectors"
           title="Connectors & External Tools"
-          description="Two ways to connect tools: local MCP servers without a broker using your own credentials, or optional Composio for one-click cloud apps."
+          description="Connect email, calendar and GitHub directly, or add your own MCP servers."
         >
           <div className="space-y-6">
             <div>
+              <div className="text-[14px] font-medium mb-1">Email, calendar and GitHub (built in)</div>
+              <div className="text-body-sm text-foreground/55 mb-3">
+                Connects straight from this computer to your provider. No broker. Your credentials are stored encrypted here.
+              </div>
+              <ConnectionsSection />
+            </div>
+
+            <div className="border-t border-black/[0.06] pt-5">
               <div className="text-[14px] font-medium mb-1">Your own tools (MCP, no broker)</div>
               <div className="text-body-sm text-foreground/55 mb-3">
                 Run MCP servers on this machine. Tools and credentials stay local in your OS vault.
@@ -144,23 +150,7 @@ export default function SettingsView() {
               <McpSection />
             </div>
 
-            <div className="border-t border-black/[0.06] pt-5">
-              <div className="text-[14px] font-medium mb-1">Apps via Composio (optional account)</div>
-              <div className="text-body-sm text-foreground/55 mb-3">
-                Connect your everyday apps (Gmail, Slack, Notion) through Composio.
-              </div>
-              <AppsList />
-            </div>
           </div>
-        </Section>
-
-        <Section
-          id="triggers"
-          eyebrow="Triggers"
-          title="App Triggers (Optional)"
-          description="Let a dot act when something happens, like a new email or a GitHub issue."
-        >
-          <TriggersKey />
         </Section>
 
         <Section eyebrow="Notifications" title="Desktop notifications" description={'Get notified when a dot finishes something or needs you.'}>
@@ -381,220 +371,110 @@ function PerformanceTuningSection() {
   );
 }
 
-function AppsList() {
-  const apps = useStore((s) => s.apps);
-  const signedIn = useStore((s) => s.computer.composio);
-  const signInError = useSearchParams().get("composio_error");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [showConsent, setShowConsent] = useState(false);
-  const [pending, start] = useTransition();
-  const connected = apps.filter((a) => a.connected);
-  const suggested = apps.filter((a) => !a.connected);
-
-  const handleSignInClick = () => {
-    if (typeof window !== "undefined" && !localStorage.getItem("composio_consent")) {
-      setShowConsent(true);
-      return;
-    }
-    start(() => openAfter(signInComposio, setError));
-  };
-
-  const handleConfirmConsent = () => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("composio_consent", "1");
-    }
-    setShowConsent(false);
-    start(() => openAfter(signInComposio, setError));
-  };
-
-  if (!signedIn) {
-    return (
-      <div className="surface overflow-hidden">
-        <div className="flex items-center gap-4 p-5">
-          <div className="flex -space-x-2">
-            {["gmail", "googlecalendar", "slack", "notion", "github"].map((slug) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={slug} src={`/app-icons/${slug}.svg`} alt="" className="size-8 rounded-full border-2 border-card bg-card object-contain p-1 shadow-sm" />
-            ))}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-medium">Composio Integration (Optional)</div>
-            <div className="text-body-sm text-foreground/55">Sign in to connect dots with Gmail, Slack, Notion, GitHub, and 500+ apps.</div>
-          </div>
-          <button
-            className="btn-primary shrink-0"
-            disabled={pending}
-            onClick={handleSignInClick}
-          >
-            Sign in with Composio
-          </button>
-        </div>
-        {showConsent && (
-          <div className="border-t border-black/[0.08] bg-popover p-4 space-y-3">
-            <div className="text-[13px] font-medium text-warning flex items-center gap-1.5">
-              <AlertTriangle className="size-4 shrink-0" />
-              <span>Third-party cloud service notice</span>
-            </div>
-            <p className="text-body-sm text-foreground/75">
-              Composio is a third-party service. If you connect an app, its data (for example your email) passes through Composio&apos;s servers and your app logins are stored by Composio. OpenDot-local itself still runs locally. Continue?
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="btn-primary h-7 px-3 text-[12px]"
-                onClick={handleConfirmConsent}
-              >
-                Continue to sign in
-              </button>
-              <button
-                type="button"
-                className="btn-quiet h-7 px-2.5 text-[12px]"
-                onClick={() => setShowConsent(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-        {(error || signInError) && <div className="border-t border-black/[0.06] px-5 py-2.5 text-caption text-destructive">{error ?? signInError}</div>}
-      </div>
-    );
-  }
-
-  const connect = (slug: string) => {
-    setBusy(slug);
-    start(() => openAfter(() => connectApp(slug), setError).finally(() => setBusy(null)));
-  };
-
-  return (
-    <div className="space-y-3">
-      <div className="surface flex items-center gap-3 px-4 py-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/app-icons/default.svg" alt="" className="size-6 rounded-xs object-contain" />
-        <div className="flex-1">
-          <div className="text-[14px]">Composio Apps</div>
-          <div className="text-caption text-foreground/50">Signed in · {connected.length} app{connected.length === 1 ? "" : "s"} connected</div>
-        </div>
-        <span className="rounded-xs bg-success/12 px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-success uppercase">Connected</span>
-        <button className="btn-quiet" disabled={pending} onClick={() => start(() => refreshApps())} title="Refresh">
-          <RefreshCw className="size-3.5" strokeWidth={1.75} />
-        </button>
-        <button className="btn-quiet" disabled={pending} onClick={() => start(() => signOutComposio())}>
-          <LogOut className="size-3.5" strokeWidth={1.75} /> Sign out
-        </button>
-      </div>
-
-      {connected.length > 0 && (
-        <div className="surface grid gap-px overflow-hidden bg-black/[0.06] sm:grid-cols-2">
-          {connected.map((a) => (
-            <div key={a.slug} className="flex items-center gap-3 bg-card px-4 py-2.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={a.logo} alt="" className="size-5 rounded-xs object-contain" />
-              <span className="flex-1 truncate text-[14px]">{a.name}</span>
-              <span className="size-1.5 rounded-full bg-success" title="Connected" />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {suggested.length > 0 && (
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <span className="eyebrow">Connect more</span>
-            <a href="/apps" className="btn-quiet">Browse all apps →</a>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {suggested.map((a) => (
-              <button
-                key={a.slug}
-                className="flex h-9 items-center gap-2 rounded-md border border-black/10 bg-card pr-3 pl-2 text-[13px] transition-colors hover:border-black/25"
-                disabled={pending}
-                onClick={() => connect(a.slug)}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={a.logo} alt="" className="size-4 object-contain" />
-                {busy === a.slug ? "Opening…" : a.name}
-                <Plus className="size-3 text-foreground/40" strokeWidth={2} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {error && <p className="text-caption text-destructive">{error}</p>}
-    </div>
-  );
-}
 
 function CloudBoostCard() {
+  const [config, setConfig] = useState<{ baseUrl: string; modelId: string; hasKey: boolean } | null>(null);
   const [apiKey, setApiKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
-  const [modelId, setModelId] = useState("gpt-4o-mini");
-  const [saved, setSaved] = useState(false);
+  const [baseUrl, setBaseUrl] = useState("");
+  const [modelId, setModelId] = useState("");
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const handleSaveKey = () => {
+  useEffect(() => {
+    import("@/app/cloud-actions").then(({ getCloudBoostConfig }) =>
+      getCloudBoostConfig()
+        .then((c) => {
+          setConfig(c);
+          setBaseUrl(c.baseUrl);
+          setModelId(c.modelId);
+        })
+        .catch(() => {}),
+    );
+  }, []);
+
+  const run = (fn: () => Promise<void>) =>
     startTransition(async () => {
-      const { saveCloudBoostKeyAction, setCloudBoostConfigAction } = await import("@/app/actions");
-      await saveCloudBoostKeyAction(apiKey);
-      await setCloudBoostConfigAction({ baseUrl, modelId });
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      setMessage(null);
+      try {
+        await fn();
+      } catch (err) {
+        setMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
+      }
     });
-  };
+
+  const save = () =>
+    run(async () => {
+      const { saveCloudBoost } = await import("@/app/cloud-actions");
+      const c = await saveCloudBoost({ baseUrl, modelId, key: apiKey });
+      setConfig(c);
+      setApiKey("");
+      setMessage({ ok: true, text: c.hasKey ? "Saved. Press Test to check it works." : "Saved. Add a key to use it." });
+    });
+
+  const test = () =>
+    run(async () => {
+      const { testCloudBoost } = await import("@/app/cloud-actions");
+      const r = await testCloudBoost();
+      setMessage(r.ok ? { ok: true, text: `Works. ${modelId} answered “${r.reply}” in ${(r.ms / 1000).toFixed(1)} s.` } : { ok: false, text: r.error });
+    });
+
+  const remove = () =>
+    run(async () => {
+      const { removeCloudBoostKey } = await import("@/app/cloud-actions");
+      setConfig(await removeCloudBoostKey());
+      setMessage({ ok: true, text: "Key removed. Dots use your local models only." });
+    });
+
+  const changed = config !== null && (baseUrl !== config.baseUrl || modelId !== config.modelId || apiKey.trim() !== "");
 
   return (
     <div className="surface mb-6 p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
+      <div className="mb-3 flex items-center gap-3">
+        <span className={`size-2 shrink-0 rounded-full ${config?.hasKey ? "bg-success" : "bg-foreground/20"}`} />
+        <div className="flex-1">
           <div className="text-[14px] font-medium">Cloud Boost (Optional)</div>
           <div className="text-body-sm text-foreground/55">
-            Connect an optional OpenAI-compatible API endpoint for cloud escalation. Key is encrypted in native OS Vault (DPAPI/Keychain). Off by default per dot.
+            Use a model from an OpenAI-compatible provider for harder tasks. Only dots you switch to it use it: pick “{config?.modelId || "your model"} (Cloud)” in a dot&apos;s model menu. What that dot reads and writes is then sent to the provider.
           </div>
         </div>
       </div>
       <div className="space-y-3 pt-2">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="eyebrow block mb-1">Base URL</label>
-            <input
-              type="text"
-              className="w-full rounded border border-black/10 px-3 py-1.5 text-body-sm font-mono"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://api.openai.com/v1"
-            />
+            <label className="eyebrow mb-1 block">Base URL</label>
+            <input type="text" className="w-full rounded border border-black/10 px-3 py-1.5 font-mono text-body-sm" value={baseUrl} disabled={!config} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
           </div>
           <div>
-            <label className="eyebrow block mb-1">Model ID</label>
-            <input
-              type="text"
-              className="w-full rounded border border-black/10 px-3 py-1.5 text-body-sm font-mono"
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              placeholder="gpt-4o-mini"
-            />
+            <label className="eyebrow mb-1 block">Model ID</label>
+            <input type="text" className="w-full rounded border border-black/10 px-3 py-1.5 font-mono text-body-sm" value={modelId} disabled={!config} onChange={(e) => setModelId(e.target.value)} placeholder="gpt-4o-mini" />
           </div>
         </div>
         <div>
-          <label className="eyebrow block mb-1">API Key</label>
-          <div className="flex gap-2">
-            <input
-              type="password"
-              className="flex-1 rounded border border-black/10 px-3 py-1.5 text-body-sm font-mono"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="sk-..."
-            />
-            <button
-              onClick={handleSaveKey}
-              disabled={pending || !apiKey.trim()}
-              className="rounded bg-accent px-4 py-1.5 text-body-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
-            >
-              {pending ? "Saving..." : saved ? "Saved!" : "Save Key"}
-            </button>
-          </div>
+          <label className="eyebrow mb-1 block">API Key</label>
+          <input
+            type="password"
+            className="w-full rounded border border-black/10 px-3 py-1.5 font-mono text-body-sm"
+            value={apiKey}
+            disabled={!config}
+            onChange={(e) => setApiKey(e.target.value)}
+            placeholder={config?.hasKey ? "A key is saved. Type a new one only to replace it." : "sk-..."}
+          />
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={save} disabled={pending || !changed || (!config?.hasKey && !apiKey.trim())} className="btn-primary h-8 px-3 text-[13px] disabled:opacity-50">
+            {pending ? "Working…" : "Save"}
+          </button>
+          <button onClick={test} disabled={pending || !config?.hasKey || changed} className="btn-secondary h-8 px-3 text-[13px] disabled:opacity-50" title={changed ? "Save first" : undefined}>
+            Test
+          </button>
+          {config?.hasKey && (
+            <button onClick={remove} disabled={pending} className="btn-quiet h-8 px-3 text-[13px]">
+              Remove key
+            </button>
+          )}
+          {changed && <span className="text-caption text-foreground/50">Not saved yet</span>}
+        </div>
+        {message && <p className={`text-body-sm ${message.ok ? "text-success" : "text-destructive"}`}>{message.text}</p>}
       </div>
     </div>
   );

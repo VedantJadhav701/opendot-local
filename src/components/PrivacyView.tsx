@@ -125,12 +125,6 @@ export default function PrivacyView() {
           </div>
         )}
 
-        {summary?.composioConnected && (
-          <div className="mt-2 rounded-lg bg-warning/10 border border-warning/20 p-3 text-caption text-warning font-medium flex items-center gap-2">
-            <AlertTriangle className="size-4 shrink-0" />
-            Apps via Composio: Connected. Content from your connected third-party apps passes through Composio&apos;s servers.
-          </div>
-        )}
       </div>
 
       {/* Offline Mode Switch */}

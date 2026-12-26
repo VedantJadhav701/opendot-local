@@ -1,7 +1,8 @@
 "use client";
 
+import { getConnectionStatus, type ConnectionStatus } from "@/app/connection-actions";
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUp, ArrowUpRight, Plus } from "lucide-react";
 import { startConversation } from "@/app/actions";
@@ -179,38 +180,24 @@ export default function Home() {
   );
 }
 
-/** Composio For You: which apps the dots can use, or a nudge to sign in. */
+/** Which accounts the dots can use, or a nudge to connect one. */
 function AppsStrip() {
-  const apps = useStore((s) => s.apps);
-  const signedIn = useStore((s) => s.computer.composio);
-  const connected = apps.filter((a) => a.connected);
-  const known = new Set(["gmail", "googlecalendar", "slack", "notion", "github", "googledrive", "linear", "outlook"]);
-  const logos = (slugs: string[]) =>
-    slugs.slice(0, 8).map((slug) => (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img key={slug} src={`/app-icons/${known.has(slug) ? slug : "default"}.svg`} alt="" className="size-7 rounded-full border-2 border-card bg-card object-contain p-1 shadow-sm" />
-    ));
+  const [status, setStatus] = useState<ConnectionStatus | null>(null);
+  useEffect(() => {
+    getConnectionStatus().then(setStatus).catch(() => {});
+  }, []);
+  const connected = [status?.email && "email", status?.calendar && "calendar", status?.github && "GitHub"].filter(Boolean);
 
   return (
     <Link
       href="/settings#connectors"
-      className="surface mx-auto -mt-2 mb-10 grid max-w-[640px] grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:flex transition-[border-color,box-shadow] hover:border-black/15 hover:shadow-elevated"
+      className="surface mx-auto -mt-2 mb-10 flex max-w-[640px] items-center gap-3 px-4 py-2.5 transition-[border-color,box-shadow] hover:border-black/15 hover:shadow-elevated"
     >
-      <div className="flex -space-x-2">{logos(signedIn && connected.length ? connected.map((a) => a.slug) : ["gmail", "googlecalendar", "slack", "notion", "github"])}</div>
-      <div className="col-span-2 row-start-2 min-w-0 flex-1 text-body-sm sm:row-auto">
-        {signedIn ? (
-          <>
-            <span className="text-foreground">Your dots can use {connected.length || "your"} app{connected.length === 1 ? "" : "s"}</span>
-            <span className="text-foreground/45"> · via Composio</span>
-          </>
-        ) : (
-          <>
-            <span className="text-foreground">Give your dots your apps</span>
-            <span className="text-foreground/45"> · Gmail, Calendar, Slack, Notion and 500+ more</span>
-          </>
-        )}
+      <div className="min-w-0 flex-1 text-body-sm">
+        <span className="text-foreground">{connected.length ? "Your dots can use your " + connected.join(", ") : "Give your dots your email, calendar and GitHub"}</span>
+        <span className="text-foreground/45"> · direct from this computer</span>
       </div>
-      <span className="font-mono text-[10px] tracking-wider text-brand-readable uppercase">{signedIn ? "Manage" : "Sign in with Composio"}</span>
+      <span className="font-mono text-[10px] tracking-wider text-brand-readable uppercase">{connected.length ? "Manage" : "Connect"}</span>
     </Link>
   );
 }

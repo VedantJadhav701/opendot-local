@@ -8,7 +8,6 @@ export type PrivacySummary = {
   uniqueHosts: number;
   cloudBoostActive: boolean;
   cloudBoostHost: string | null;
-  composioConnected: boolean;
   offline: boolean;
   searchEndpoint: string;
 };
@@ -43,14 +42,11 @@ export async function getPrivacySummary(hours = 24): Promise<PrivacySummary> {
     }
   }
 
-  const { signedIn } = await import("@/server/composio");
-
   return {
     internetRequests: rows.length,
     uniqueHosts: hosts.size,
     cloudBoostActive,
     cloudBoostHost,
-    composioConnected: signedIn(),
     offline: offlineMode(),
     searchEndpoint: getSetting("search_endpoint") || "https://html.duckduckgo.com/html",
   };

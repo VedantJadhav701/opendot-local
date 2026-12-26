@@ -23,7 +23,7 @@ export function proxy(req: NextRequest) {
     }
   }
   const res = NextResponse.next();
-  res.headers.set("Content-Security-Policy", "img-src 'self' data: blob: https://logos.composio.dev https://cdn.jsdelivr.net;");
+  res.headers.set("Content-Security-Policy", "img-src 'self' data: blob: https://cdn.jsdelivr.net;");
   return res;
 }
 

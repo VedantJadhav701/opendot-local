@@ -3,12 +3,12 @@ import { activeModel, getProvider, getResolvedSync } from "../llm";
 import type { ChatMessage, FunctionToolCall, ToolDefinition } from "../llm";
 import { systemPrompt, type Trigger } from "./prompt";
 import { findTool, setConsult, toolsForDot, toolsForRequest, type ToolDef, type ToolCtx } from "./tools";
-import { review, resetTurnTaint, setTurnTainted } from "./review";
+import { review, resetTurnTaint, setTurnTainted, hasReadPrivateData, markPrivateRead } from "./review";
 import * as repo from "../repo";
 import * as computer from "../computer";
 import type { ComputerAction } from "../computer/browser";
 import { emit } from "../bus";
-import * as composio from "../composio";
+import { canSendDataOut, PRIVATE_READS } from "../connectors/tools";
 import type { AppTrigger, Attachment, CardData, Dot, Routine } from "@/lib/types";
 import * as files from "../files";
 import { getTaskChunks } from "../context/db";
@@ -215,7 +215,6 @@ export async function resolveCard(messageId: string, choice: "approve" | "deny" 
     let outputText: string;
     if (def?.pause === "question") outputText = `The user answered: ${answer ?? ""}`;
     else if (def?.pause === "approval") outputText = approved ? "The user approved. Go ahead." : "The user denied this. Do not do it; tell them briefly what you'll do instead, if anything.";
-    else if (def?.pause === "connect") outputText = approved ? "Connected. Continue with the task." : "The user chose not to connect this app right now. Continue without it or tell them what you need.";
     else if (approved && def?.execute) outputText = await execTool(dot, call, signal);
     else outputText = "The user denied this action. Don't retry it; continue without it or ask what they'd prefer.";
 
@@ -364,12 +363,17 @@ async function turn(dotId: string, text: string, trigger: Trigger, signal: Abort
   const dot = repo.getDot(dotId)!;
 
   resetTurnTaint(dotId);
+  // What fired a trigger was written by other people (an email subject, an issue title).
+  if (trigger.kind === "trigger") {
+    setTurnTainted(dotId, true);
+    markPrivateRead(dotId);
+  }
   const processedText = await preprocessUrls(text, dotId);
   if (processedText !== text) {
     setTurnTainted(dotId, true);
   }
   const messages: ChatMessage[] = rebuildContextMessages(dotId, processedText);
-  messages.push(userInput(dotId, processedText, attachments));
+  messages.push({ ...userInput(dotId, processedText, attachments), pinned: true });
 
   await drive(dot, messages, trigger, signal);
 }
@@ -660,26 +664,6 @@ async function processCalls(dot: Dot, pending: Pending, signal: AbortSignal, see
       return pauseFor(dot, pending, { kind: "approval", status: "pending", title: String(args.action ?? ""), detail: String(args.details ?? ""), tool: def.name });
     }
 
-    if (def.pause === "connect") {
-      const toolkit = String(args.toolkit ?? "").trim().toLowerCase();
-      const started = await composio.startConnect(toolkit).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
-      if ("error" in started) {
-        pending.outputs.push({ role: "tool", name: call.function.name, tool_call_id: call.id, content: `Couldn't start connecting ${toolkit}: ${started.error}` });
-        continue;
-      }
-      if (started.already) {
-        pending.outputs.push({ role: "tool", name: call.function.name, tool_call_id: call.id, content: "Already connected." });
-        continue;
-      }
-      pauseFor(dot, pending, {
-        kind: "connect", status: "pending", title: `Connect ${started.name}`, toolkit, url: started.url,
-        detail: `${dot.name} needs access to your ${started.name} to continue. You'll sign in with ${started.name} directly; ${dot.name} never sees your password.`,
-      });
-      const cardId = pending.cardId!;
-      void started.wait().then(() => resolveCard(cardId, "approve")).catch(() => {});
-      return true;
-    }
-
     const ctx: ToolCtx = { dot, signal, depth: 0 };
     const blocked = await def.precheck?.(args, ctx).catch(() => null);
     if (blocked) {
@@ -687,6 +671,7 @@ async function processCalls(dot: Dot, pending: Pending, signal: AbortSignal, see
       continue;
     }
 
+    let allowedByRule = false;
     if (def.describe) {
       const action = def.describe(args, ctx);
       repo.setActivity(dot.id, "Checking your rules");
@@ -707,6 +692,16 @@ async function processCalls(dot: Dot, pending: Pending, signal: AbortSignal, see
           detail: [def.detail?.(args), verdict.rule ? `Your rule: ask first when it wants to ${verdict.rule.action}.` : null].filter(Boolean).join("\n\n") || undefined,
         });
       }
+      allowedByRule = verdict.rule?.decision === "allow";
+    }
+
+    // An email or issue can carry planted instructions. After reading private data, sending anything out asks first.
+    if (!allowedByRule && hasReadPrivateData(dot.id) && canSendDataOut(def.name)) {
+      return pauseFor(dot, pending, {
+        kind: "approval", status: "pending", tool: def.name,
+        title: `${def.label} after reading your private data`,
+        detail: `${def.name}\n${JSON.stringify(args, null, 2).slice(0, 1500)}`,
+      });
     }
 
     const outputText = await execTool(dot, call, signal);
@@ -732,8 +727,9 @@ async function execTool(dot: Dot, call: FunctionToolCall, signal: AbortSignal): 
   try {
     const { withNetReason } = await import("../net/netlog");
     const res = await withNetReason(def.name, dot.id, () => def.execute!(args, { dot, signal, depth: 0 }));
+    if (PRIVATE_READS.has(def.name)) markPrivateRead(dot.id);
     const contentFetchingTools = new Set(["web_search", "search_web", "open_url", "read_page", "inspect_page_links", "summarize_site", "download_file", "read_file", "search_folder"]);
-    if (contentFetchingTools.has(def.name) || def.name.startsWith("mcp__") || def.name.startsWith("COMPOSIO_")) {
+    if (contentFetchingTools.has(def.name) || PRIVATE_READS.has(def.name) || def.name.startsWith("mcp__")) {
       setTurnTainted(dot.id, true);
     }
     return res;
@@ -897,6 +893,15 @@ function estimateToolsTokens(tools?: ToolDefinition[]): number {
   return Math.ceil(JSON.stringify(tools).length / 3.5);
 }
 
+const SHORTENED = "\n…[Shortened to save space. Run the tool again if you need the rest.]";
+const shorten = (m: ChatMessage, chars: number): ChatMessage =>
+  m.content.length > chars + SHORTENED.length ? { ...m, content: m.content.slice(0, Math.max(0, chars)) + SHORTENED } : m;
+
+/**
+ * Fit a conversation into the model's context. The system prompt, the user's current request and the newest step
+ * always survive. Older tool results are shortened before whole steps are dropped, and a tool call is never
+ * separated from its result.
+ */
 export function pruneMessagesForContext(
   messages: ChatMessage[],
   tools?: ToolDefinition[],
@@ -904,23 +909,52 @@ export function pruneMessagesForContext(
 ): ChatMessage[] {
   if (messages.length <= 2) return messages;
 
-  const toolTokens = estimateToolsTokens(tools);
-  const targetTokenLimit = Math.max(2048, maxContext - 1500 - toolTokens);
+  const limit = Math.max(2048, maxContext - 1500 - estimateToolsTokens(tools));
+  const [systemMsg, ...rest] = messages;
 
-  const systemMsg = messages[0];
-  const systemTokens = estimateMessageTokens(systemMsg);
-
-  let currentTokens = systemTokens;
-  const pruned: ChatMessage[] = [];
-
-  for (let i = messages.length - 1; i >= 1; i--) {
-    const msgTokens = estimateMessageTokens(messages[i]);
-    if (currentTokens + msgTokens > targetTokenLimit && pruned.length >= 2) {
-      break;
-    }
-    currentTokens += msgTokens;
-    pruned.unshift(messages[i]);
+  // A unit is one message, or an assistant tool call together with its results.
+  const units: ChatMessage[][] = [];
+  for (const m of rest) {
+    const prev = units[units.length - 1];
+    if (m.role === "tool" && prev?.[0].tool_calls?.length) prev.push(m);
+    else units.push([m]);
   }
 
-  return [systemMsg, ...pruned];
+  let request = units.find((u) => u[0].pinned);
+  request ??= [...units].reverse().find((u) => u[0].role === "user");
+  const newest = units[units.length - 1];
+
+  const size = (u: ChatMessage[]) => u.reduce((n, m) => n + estimateMessageTokens(m), 0);
+  let total = estimateMessageTokens(systemMsg) + units.reduce((n, u) => n + size(u), 0);
+  const replace = (unit: ChatMessage[], i: number, next: ChatMessage) => {
+    total += estimateMessageTokens(next) - estimateMessageTokens(unit[i]);
+    unit[i] = next;
+  };
+
+  // 1. Shorten older tool results, oldest first.
+  for (const unit of units) {
+    if (unit === newest) continue;
+    for (let i = 0; i < unit.length && total > limit; i++) {
+      if (unit[i].role === "tool") replace(unit, i, shorten(unit[i], 600));
+    }
+  }
+
+  // 2. Drop older steps, oldest first.
+  const kept = units.filter((unit) => {
+    if (total <= limit || unit === request || unit === newest) return true;
+    total -= size(unit);
+    return false;
+  });
+
+  // 3. Still too big: cut the newest results, then the request (its own words come first, attachments after).
+  for (const unit of [newest, request]) {
+    if (!unit) continue;
+    for (let i = 0; i < unit.length && total > limit; i++) {
+      if (unit[i].role !== "tool" && unit !== request) continue;
+      const excess = Math.ceil((total - limit) * 3.5) + SHORTENED.length;
+      replace(unit, i, shorten(unit[i], Math.max(600, unit[i].content.length - excess)));
+    }
+  }
+
+  return [systemMsg, ...kept.flat()];
 }

@@ -231,7 +231,7 @@ export default function SetupPane({ dot }: { dot: Dot }) {
           </div>
         </Section>
 
-        <Section eyebrow="Automation" title="Triggers" description={`Wake ${dot.name} when something happens in your apps, like a new email or a Slack mention. It runs in its own chat and still asks before sending anything.`}>
+        <Section eyebrow="Automation" title="Triggers" description={`Wake ${dot.name} when something happens, like a new email, a calendar event coming up or a new GitHub issue. Checked every minute while the app is running. It runs in its own chat and still asks before sending anything.`}>
           <DotTriggers dot={dot} />
         </Section>
 

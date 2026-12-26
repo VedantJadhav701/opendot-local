@@ -49,7 +49,7 @@ export type Dot = {
 
 export type MessageRole = "user" | "dot" | "activity" | "card" | "system";
 
-export type CardKind = "approval" | "question" | "connect";
+export type CardKind = "approval" | "question";
 export type CardStatus = "pending" | "approved" | "denied" | "answered" | "expired";
 
 export type CardData = {
@@ -61,8 +61,6 @@ export type CardData = {
   options?: string[];
   answer?: string;
   ruleAction?: string; // natural-language action used if the user picks "Always allow"
-  toolkit?: string; // connect cards: Composio toolkit slug
-  url?: string; // connect cards: OAuth link
 };
 
 /** A file attached to a message (uploaded by the user or shared by a dot). */
@@ -92,19 +90,15 @@ export type RuleDecision = "allow" | "ask" | "never";
 export type Rule = { id: string; dotId: string | null; action: string; decision: RuleDecision; createdAt: number };
 export type Memory = { id: string; dotId: string; text: string; createdAt: number };
 export type Skill = { id: string; dotId: string; name: string; description: string; body: string; createdAt: number };
-/** A Composio trigger: when something happens in one of the user's apps, a dot runs an instruction. */
-// Picking a trigger: apps connected for triggers, and the events each app offers.
-export type TriggerApp = { slug: string; name: string; connected: boolean };
-export type TriggerField = { name: string; type: string; title: string; description: string; required: boolean; enum?: string[]; default?: unknown };
-export type TriggerType = { slug: string; name: string; description: string; fields: TriggerField[] };
+/** A trigger: when something happens in a connected account, a dot runs an instruction. */
+export type TriggerSource = "email" | "github" | "calendar";
 
 export type AppTrigger = {
   id: string;
   dotId: string;
-  composioId: string;
-  slug: string; // e.g. GMAIL_NEW_GMAIL_MESSAGE
-  toolkit: string; // e.g. gmail
-  name: string; // e.g. "New Gmail message"
+  slug: string; // e.g. email_new
+  toolkit: string; // a TriggerSource
+  name: string; // e.g. "New email from bank"
   config: Record<string, unknown>;
   instruction: string;
   enabled: boolean;
@@ -136,13 +130,9 @@ export type Snapshot = {
   skills: Skill[];
   passwords: PasswordEntry[];
   computer: ComputerInfo;
-  apps: ToolkitState[];
   channels: Channel[];
   conversations: Conversation[];
 };
-
-/** A Composio app the user can connect (Gmail, Slack…). */
-export type ToolkitState = { slug: string; name: string; logo?: string; connected: boolean; accountId?: string };
 
 export type ComputerInfo = {
   mode: "cloud" | "docker" | "local"; // where dots' computers run by default
@@ -155,9 +145,7 @@ export type ComputerInfo = {
   keySource: "env" | "settings" | "ollama" | null;
   cloudKey: "env" | "settings" | null; // E2B key for cloud computers
   openRouter: "env" | "settings" | null; // OpenRouter key for open models
-  triggersKey: "env" | "settings" | null; // Composio API key for triggers
   sky: boolean; // OpenAI's Sky computer-use runtime is installed on this Mac
-  composio: boolean; // COMPOSIO_API_KEY is set
   capabilities?: {
     os: string;
     cpu: string;
@@ -194,7 +182,6 @@ export type ServerEvent =
   | { type: "browser_url"; dotId: string; url: string }
   | { type: "notify"; dotId: string; title: string; body: string }
   | { type: "computer"; data: ComputerInfo }
-  | { type: "composio"; data: ToolkitState[] }
   | { type: "channel"; data: Channel }
   | { type: "channel_deleted"; id: string }
   | { type: "conversation"; data: Conversation }

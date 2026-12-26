@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { LayoutGrid, Plus, Search, Settings, SquarePen, Trash2, X } from "lucide-react";
+import { Plug, Plus, Search, Settings, SquarePen, Trash2, X } from "lucide-react";
 import { deleteConversation } from "@/app/actions";
 import { markRead, useStore } from "@/lib/store";
 import { setSidebarOpen, useSidebarOpen } from "@/lib/ui";
@@ -214,10 +214,10 @@ export default function Sidebar() {
       {/* Bottom */}
       <div className="flex shrink-0 items-center gap-2 p-3">
         <Link
-          href="/apps"
-          className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-full border text-[14px] transition-colors ${pathname === "/apps" ? "border-foreground bg-card" : "border-black/10 hover:border-black/25"}`}
+          href="/settings#connectors"
+          className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-full border text-[14px] transition-colors border-black/10 hover:border-black/25`}
         >
-          <LayoutGrid className="size-4" strokeWidth={1.5} /> Apps
+          <Plug className="size-4" strokeWidth={1.5} /> Connections
         </Link>
         <Link
           href="/settings"

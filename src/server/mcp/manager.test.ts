@@ -9,10 +9,9 @@ import {
   type McpServerConfig,
 } from "./manager";
 import { setSetting } from "../db";
-import * as composio from "../composio";
 
 async function runTests() {
-  console.log("=== Testing Phase F: MCP Connectors & Composio Hardening ===");
+  console.log("=== Testing Phase F: MCP Connectors ===");
 
   // 1. Vault Sealed Storage
   console.log("--- 1. Sealed Config Storage ---");
@@ -50,25 +49,6 @@ async function runTests() {
   assert.ok(Array.isArray(liveStatus), "status should return list of active servers");
   console.log("PASS: Status reporting verified.");
 
-  // 4. Composio Offline Mode Guard
-  console.log("--- 4. Composio Offline Mode Guard ---");
-  setSetting("offline_mode", "1");
-  try {
-    const offlineToolResult = await composio.callTool("test_tool", {});
-    assert.strictEqual(offlineToolResult, "Offline mode is on.");
-    console.log("PASS: composio.callTool blocked in offline mode.");
-
-    await assert.rejects(
-      async () => {
-        await composio.signIn();
-      },
-      /Offline mode is on/,
-      "composio.signIn should throw in offline mode"
-    );
-    console.log("PASS: composio.signIn rejected in offline mode.");
-  } finally {
-    setSetting("offline_mode", "0");
-  }
 
   // 5. Cleanup
   console.log("--- 5. Cleanup ---");

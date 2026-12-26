@@ -9,10 +9,9 @@ import { emit } from "@/server/bus";
 import { computerInfo } from "@/server/snapshot";
 import { models, resetModels, saveApiKey } from "@/server/agent/client";
 import * as triggers from "@/server/triggers";
-import * as composio from "@/server/composio";
 import * as voice from "@/server/voice";
 import { autoTitle } from "@/server/titles";
-import type { Attachment, Dot, Look, RuleDecision, TriggerApp, TriggerType } from "@/lib/types";
+import type { Attachment, Dot, Look, RuleDecision, TriggerSource } from "@/lib/types";
 import { DEFAULT_MODEL } from "@/server/models/types";
 
 // All mutations go through here; the UI updates from the event stream, not from return values.
@@ -35,7 +34,7 @@ export async function updateDot(dotId: string, patch: Partial<Pick<Dot, "name" |
 export async function deleteDot(dotId: string) {
   runtime.stop(dotId);
   await computer.destroy(dotId);
-  await triggers.removeTriggersFor(dotId);
+  triggers.removeTriggersFor(dotId);
   repo.deleteDot(dotId);
 }
 
@@ -195,45 +194,14 @@ export async function setOpenRouterKey(_key: string): Promise<string | null> {
   return null;
 }
 
-// ---------- triggers (Composio API key) ----------
+// ---------- triggers ----------
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Paste a Composio API key in Settings to turn on triggers (empty removes it). */
-export async function setComposioKey(key: string): Promise<string | null> {
-  const err = await triggers.saveComposioKey(key.trim());
-  if (!err) emit({ type: "computer", data: computerInfo() });
-  return err;
-}
-
-export async function listTriggerApps(): Promise<{ apps?: TriggerApp[]; error?: string }> {
-  try {
-    return { apps: await triggers.triggerApps() };
-  } catch (err) {
-    return { error: errText(err) };
-  }
-}
-
-export async function connectTriggerApp(toolkit: string): Promise<{ url?: string; error?: string }> {
-  try {
-    return { url: await triggers.connectTriggerApp(toolkit) };
-  } catch (err) {
-    return { error: errText(err) };
-  }
-}
-
-export async function listTriggerTypes(toolkit: string): Promise<{ types?: TriggerType[]; error?: string }> {
-  try {
-    return { types: await triggers.triggerTypes(toolkit) };
-  } catch (err) {
-    return { error: errText(err) };
-  }
-}
-
-export async function addTrigger(dotId: string, toolkit: string, slug: string, config: Record<string, unknown>, instruction: string): Promise<string | null> {
+export async function addTrigger(dotId: string, source: TriggerSource, config: Record<string, unknown>, instruction: string): Promise<string | null> {
   if (!instruction.trim()) return "Say what the dot should do when it fires.";
   try {
-    await triggers.addTrigger(dotId, toolkit, slug, config, instruction.trim());
+    await triggers.addTrigger(dotId, source, config, instruction.trim());
     return null;
   } catch (err) {
     return errText(err);
@@ -250,7 +218,7 @@ export async function toggleTrigger(triggerId: string, enabled: boolean): Promis
 }
 
 export async function deleteTrigger(triggerId: string) {
-  await triggers.removeTrigger(triggerId).catch(() => {});
+  triggers.removeTrigger(triggerId);
 }
 
 /** Paste an E2B key in Settings for cloud computers (empty removes it). */
@@ -346,48 +314,6 @@ export async function resetSetupDone(): Promise<void> {
   const { emit } = await import("@/server/bus");
   setSetting("setup_done", "0");
   emit({ type: "snapshot", data: (await import("@/server/snapshot")).snapshot() });
-}
-
-// ---------- Composio For You (the user's apps) ----------
-
-/** Start signing in to Composio. Returns the Composio sign-in URL to open, or nothing if already signed in. */
-export async function signInComposio(): Promise<{ url?: string; error?: string }> {
-  try {
-    const url = await composio.signIn();
-    return url ? { url } : {};
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function signOutComposio() {
-  await composio.signOut();
-  emit({ type: "computer", data: computerInfo() });
-}
-
-/** Start connecting an app from Settings. Returns the app's sign-in URL to open. */
-export async function connectApp(toolkit: string): Promise<{ url?: string; error?: string }> {
-  try {
-    const r = await composio.startConnect(toolkit);
-    if (r.already) return {};
-    void r.wait().catch(() => {});
-    return { url: r.url };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-export async function refreshApps() {
-  await composio.refresh();
-}
-
-/** "I've connected" on a connect card: verify, then let the dot continue. */
-export async function confirmConnectCard(messageId: string): Promise<boolean> {
-  const card = repo.getMessage(messageId)?.card;
-  if (!card?.toolkit) return false;
-  const ok = await composio.isConnected(card.toolkit).catch(() => false);
-  if (ok) await runtime.resolveCard(messageId, "approve");
-  return ok;
 }
 
 // ---------- voice ----------

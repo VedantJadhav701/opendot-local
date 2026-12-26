@@ -9,22 +9,12 @@ let activeProvider: LLMProvider = new OllamaProvider();
 
 export function getProvider(model?: string): LLMProvider {
   const { hasCloudBoostKey, getCloudBoostKey } = require("../vault");
-  let cloudModel = getSetting("cloud_boost_model") || "moonshotai/kimi-k3";
-  if (cloudModel.includes("llama-3.1-70b")) {
-    cloudModel = "moonshotai/kimi-k3";
-  }
+  const cloudModel = getSetting("cloud_boost_model") || "moonshotai/kimi-k3";
   const cloudUrl = getSetting("cloud_boost_url") || "https://api.openai.com/v1";
 
-  const isCloudTarget =
-    model &&
-    (model === cloudModel ||
-      model.includes("moonshotai") ||
-      model.includes("kimi") ||
-      model.includes("muse-glimmer") ||
-      model.includes("meta/") ||
-      model.includes("cloud"));
-
-  if (hasCloudBoostKey() && isCloudTarget) {
+  // Only the exact model the user saved goes to the cloud. Matching by name parts sent local
+  // Ollama models such as "beam:cloud" to the cloud provider.
+  if (model && model === cloudModel && hasCloudBoostKey()) {
     const { OpenAICompatProvider } = require("./openai-compat");
     return new OpenAICompatProvider({
       baseUrl: cloudUrl,
@@ -51,7 +41,7 @@ function cloudModelIds(): string[] {
   const { hasCloudBoostKey } = require("../vault");
   if (!hasCloudBoostKey()) return [];
   const cloudModel = getSetting("cloud_boost_model") || "moonshotai/kimi-k3";
-  return [cloudModel, "meta/muse-glimmer-30b"];
+  return [cloudModel];
 }
 
 /** Original (not fine-tuned, not custom) model from the official Ollama library. */

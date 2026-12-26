@@ -84,6 +84,71 @@ const pnpmDir = path.join(out, "node_modules/.pnpm");
 for (const d of fs.existsSync(pnpmDir) ? fs.readdirSync(pnpmDir) : []) if (/^electron(-builder)?@/.test(d)) fs.rmSync(path.join(pnpmDir, d), { recursive: true, force: true });
 fs.rmSync(path.join(out, "node_modules/electron"), { recursive: true, force: true });
 
+// Packages copied whole (above, or by Next for server externals such as pino) can still miss their
+// own dependencies: Next copies a package without the pnpm folder its dependencies sit beside.
+// Check every package the server can load and copy in any dependency it cannot find.
+function readPkg(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+// Node looks from the package's real folder; links that point outside the server folder are copied
+// as plain folders when packaged, so look from where the package sits too.
+function findsDep(fromDir, dep) {
+  for (const start of new Set([fs.realpathSync(fromDir), fromDir])) {
+    for (let d = start; d.startsWith(out) && d !== path.dirname(d); d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, "node_modules", dep, "package.json"))) return true;
+    }
+  }
+  return false;
+}
+// Where the package came from in this project's pnpm store, so the right version of a dependency is copied.
+function sourceOf(name, version) {
+  const store = path.join(root, "node_modules/.pnpm");
+  const prefix = `${name.replace("/", "+")}@${version}`;
+  for (const d of fs.existsSync(store) ? fs.readdirSync(store) : []) {
+    if (d === prefix || d.startsWith(prefix + "_") || d.startsWith(prefix + "(")) return path.join(store, d, "node_modules", name);
+  }
+  return null;
+}
+function packageDirsIn(nm) {
+  const dirs = [];
+  for (const e of fs.existsSync(nm) ? fs.readdirSync(nm) : []) {
+    if (e === ".pnpm" || e === ".bin") continue;
+    if (e.startsWith("@")) for (const s of fs.readdirSync(path.join(nm, e))) dirs.push(path.join(nm, e, s));
+    else dirs.push(path.join(nm, e));
+  }
+  return dirs;
+}
+const queue = [...packageDirsIn(path.join(out, ".next/node_modules")), ...packageDirsIn(path.join(out, "node_modules"))];
+const seen = new Set();
+while (queue.length) {
+  const dir = queue.shift();
+  if (seen.has(dir)) continue;
+  seen.add(dir);
+  const pkg = readPkg(dir);
+  if (!pkg) continue;
+  for (const dep of Object.keys(pkg.dependencies || {})) {
+    if (findsDep(dir, dep)) continue;
+    const src = sourceOf(pkg.name, pkg.version);
+    const from = src && fs.existsSync(path.join(path.dirname(src), dep)) ? fs.realpathSync(path.join(path.dirname(src), dep)) : getPackageDir(dep);
+    if (!from) {
+      console.warn(`${pkg.name} needs ${dep}, which is not installed`);
+      continue;
+    }
+    const dest = path.join(out, "node_modules", dep);
+    if (fs.existsSync(dest)) {
+      console.warn(`${pkg.name} cannot reach ${dep} although it is in node_modules`);
+      continue;
+    }
+    fs.cpSync(from, dest, { recursive: true, dereference: true });
+    console.log(`copied ${dep} (needed by ${pkg.name})`);
+    queue.push(dest);
+  }
+}
+
 // Keep only what the server runs.
 const KEEP = new Set([".next", "node_modules", "public", "server.js", "package.json", "packs"]);
 for (const entry of fs.readdirSync(out)) if (!KEEP.has(entry)) fs.rmSync(path.join(out, entry), { recursive: true, force: true });

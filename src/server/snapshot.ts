@@ -4,8 +4,6 @@ import { dockerAvailable, BOX_IMAGE } from "./computer/shell";
 import { defaultMode } from "./computer";
 import { knownModels, hasKey, keySource } from "./agent/client";
 import { COMPUTER_ENABLED } from "./agent/tools";
-import { triggersKeySource } from "./triggers";
-import { apps, signedIn } from "./composio";
 import type { ComputerInfo, Snapshot } from "@/lib/types";
 import { DEFAULT_MODEL } from "./models/types";
 
@@ -22,9 +20,7 @@ export function computerInfo(): ComputerInfo {
     keySource: keySource(),
     cloudKey: null,
     openRouter: null,
-    triggersKey: triggersKeySource(),
     sky: false,
-    composio: signedIn(),
     setupDone: repo.getSetting("setup_done") === "1",
   };
 }
@@ -40,7 +36,6 @@ export function snapshot(): Snapshot {
     skills: repo.listSkills(),
     passwords: repo.listPasswords(),
     computer: computerInfo(),
-    apps: apps(),
     channels: repo.listChannels(),
     conversations: repo.listConversations(),
   };

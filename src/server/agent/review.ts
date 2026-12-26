@@ -18,7 +18,13 @@ export function isTurnTainted(dotId: string): boolean {
 
 export function resetTurnTaint(dotId: string): void {
   turnTaintMap.delete(dotId);
+  privateReads.delete(dotId);
 }
+
+// Dots that read the user's email, calendar or GitHub during the current turn.
+const privateReads = new Set<string>();
+export const markPrivateRead = (dotId: string): void => void privateReads.add(dotId);
+export const hasReadPrivateData = (dotId: string): boolean => privateReads.has(dotId);
 
 export function checkHardDeny(actionOrCommand: string): string | null {
   const str = actionOrCommand;
@@ -110,6 +116,9 @@ export async function review(
     toolName === "run_command" ||
     toolName === "run_on_my_computer" ||
     toolName === "write_file" ||
+    toolName === "email_send" ||
+    toolName === "github_create_issue" ||
+    toolName === "github_comment" ||
     action.includes("run `") ||
     action.includes("write to");
 
